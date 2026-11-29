@@ -365,7 +365,7 @@ let authEmail='';
 $('a-send').addEventListener('submit',async e=>{e.preventDefault();
  const email=$('a-email').value.trim();if(!email)return;
  $('a-status').textContent='Sending…';
- try{await conn.auth.sendCode(email);authEmail=email;$('a-sent').textContent=email;$('a-send').hidden=true;$('a-verify').hidden=false;$('a-status').textContent=''}
+ try{await conn.auth.sendCode(email);authEmail=email;$('a-sent').textContent=email;$('a-send').hidden=true;$('a-verify').hidden=false;$('a-status').textContent='';$('a-code').focus()}
  catch(err){$('a-status').textContent=authMsg(err)}});
 $('a-verify').addEventListener('submit',async e=>{e.preventDefault();
  $('a-status').textContent='Checking…';

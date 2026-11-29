@@ -33,14 +33,14 @@ Then open the address it prints. On a phone on the same Wi-Fi, open `http://<you
 | `supabase` | `config.js` has a Supabase URL + key (default) | Supabase Postgres, privacy enforced by row-level security |
 | `local`    | No Supabase config                           | This browser only (`localStorage`)                 |
 
-With Supabase, people sign in with an emailed link (no passwords). The person checking in creates the journal and invites up to 5 supporters with one-time codes, and can remove them later. "Only me" entries and hidden words live in `private_entries`, which only their author can read, enforced by the database.
+With Supabase, people sign in with a code emailed to them (no passwords). Typing the code works inside an installed iPhone app, where tapping an email link would open Safari instead. The person checking in creates the journal and invites up to 5 supporters with one-time codes, and can remove them later. "Only me" entries and hidden words live in `private_entries`, which only their author can read, enforced by the database.
 
 `config.js` holds the **publishable** key, which is meant to be public. Never put a secret or service-role key in this repo.
 
 ### Supabase setup (one time)
 
 1. Run `supabase/schema.sql` in the SQL editor.
-2. Sign-in emails: the default Supabase email has a sign-in link, which is enough. To also show a 6-digit code (handy in the installed app), set up custom SMTP, then add `{{ .Token }}` to the *Magic link or OTP* and *Confirm sign up* templates.
+2. Sign-in emails go out through Gmail SMTP from a dedicated account (Authentication → Emails → SMTP Settings: smtp.gmail.com, port 465, a Gmail app password). That lifts the built-in 2-emails-per-hour limit and unlocks template editing. Both the *Magic link or OTP* and *Confirm sign up* templates include `{{ .Token }}` (the code) and `{{ .ConfirmationURL }}` (a link).
 3. Authentication → URL Configuration: set the Site URL to where the app is hosted; add `http://localhost:8765/**` to Redirect URLs for local testing.
 
 ### Privacy test

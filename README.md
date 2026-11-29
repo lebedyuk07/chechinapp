@@ -39,7 +39,7 @@ With Supabase, people sign in with an emailed code (no passwords). The person ch
 ### Supabase setup (one time)
 
 1. Run `supabase/schema.sql` in the SQL editor.
-2. Authentication → Emails: add `{{ .Token }}` to the *Magic Link* and *Confirm signup* templates so the email includes a code.
+2. Sign-in emails: the default Supabase email has a sign-in link, which is enough. To also show a 6-digit code (handy in the installed app), set up custom SMTP, then add `{{ .Token }}` to the *Magic link or OTP* and *Confirm sign up* templates.
 3. Authentication → URL Configuration: set the Site URL to where the app is hosted; add `http://localhost:8765/**` to Redirect URLs for local testing.
 
 ### Privacy test

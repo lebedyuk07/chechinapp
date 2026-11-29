@@ -1,5 +1,6 @@
 -- Daily Check-in: Supabase schema
--- Run in the Supabase SQL editor. Every table has row-level security on, so the
+-- Run in the Supabase SQL editor on an empty project. Test with supabase/rls_test.sql.
+-- Every table has row-level security on, so the
 -- database itself decides who can read what. The app UI is not trusted.
 --
 -- Model (mirrors store.js paths so the adapter maps 1:1):
@@ -67,15 +68,23 @@ create table public.invites (
   used_at    timestamptz
 );
 
--- Helpers (security definer so policies don't recurse into journal_members' own policy)
-create or replace function public.is_member(j uuid) returns boolean
+-- Helpers live in a private schema the API does not expose, so they can't be called over REST.
+-- (security definer so policies don't recurse into journal_members' own policy)
+create schema if not exists private;
+revoke all on schema private from public, anon;
+grant usage on schema private to authenticated;
+create or replace function private.is_member(j uuid) returns boolean
 language sql stable security definer set search_path = public as $$
-  select exists (select 1 from journal_members where journal_id = j and user_id = auth.uid())
+  select exists (select 1 from public.journal_members where journal_id = j and user_id = auth.uid())
 $$;
-create or replace function public.my_role(j uuid) returns text
+create or replace function private.my_role(j uuid) returns text
 language sql stable security definer set search_path = public as $$
-  select role from journal_members where journal_id = j and user_id = auth.uid()
+  select role from public.journal_members where journal_id = j and user_id = auth.uid()
 $$;
+revoke execute on function private.is_member(uuid) from public, anon;
+revoke execute on function private.my_role(uuid) from public, anon;
+grant execute on function private.is_member(uuid) to authenticated;
+grant execute on function private.my_role(uuid) to authenticated;
 
 alter table public.journals        enable row level security;
 alter table public.journal_members enable row level security;
@@ -83,30 +92,34 @@ alter table public.entries         enable row level security;
 alter table public.private_entries enable row level security;
 alter table public.invites         enable row level security;
 
--- journals: members read and update; anyone signed in can create one (they become its patient via create_journal)
-create policy "members read journal"   on public.journals for select using (public.is_member(id));
-create policy "members update journal" on public.journals for update using (public.is_member(id));
-create policy "patient deletes journal" on public.journals for delete using (public.my_role(id) = 'patient');
+-- journals: members read and update; creating one goes through create_journal()
+create policy "members read journal"    on public.journals for select to authenticated using (private.is_member(id));
+create policy "members update journal"  on public.journals for update to authenticated using (private.is_member(id)) with check (private.is_member(id));
+create policy "patient deletes journal" on public.journals for delete to authenticated using (private.my_role(id) = 'patient');
 
 -- members: see who else is in your journal; leave it yourself
-create policy "members see members" on public.journal_members for select using (public.is_member(journal_id));
-create policy "leave journal"       on public.journal_members for delete using (user_id = auth.uid());
+create policy "members see members" on public.journal_members for select to authenticated using (private.is_member(journal_id));
+create policy "leave journal"       on public.journal_members for delete to authenticated using (user_id = (select auth.uid()));
 
 -- shared entries: every member reads; you write only your own rows, in your own role
-create policy "members read entries" on public.entries for select using (public.is_member(journal_id));
-create policy "write own entries"    on public.entries for all
-  using (user_id = auth.uid())
-  with check (user_id = auth.uid() and role = public.my_role(journal_id));
+create policy "members read entries" on public.entries for select to authenticated using (private.is_member(journal_id));
+create policy "insert own entries"   on public.entries for insert to authenticated
+  with check (user_id = (select auth.uid()) and role = private.my_role(journal_id));
+create policy "update own entries"   on public.entries for update to authenticated
+  using (user_id = (select auth.uid()))
+  with check (user_id = (select auth.uid()) and role = private.my_role(journal_id));
+create policy "delete own entries"   on public.entries for delete to authenticated
+  using (user_id = (select auth.uid()));
 
 -- private entries: author only. The supporter cannot read these, whatever the app does.
-create policy "author only" on public.private_entries for all
-  using (user_id = auth.uid())
-  with check (user_id = auth.uid() and public.my_role(journal_id) = 'patient');
+create policy "author only" on public.private_entries for all to authenticated
+  using (user_id = (select auth.uid()))
+  with check (user_id = (select auth.uid()) and private.my_role(journal_id) = 'patient');
 
 -- invites: the patient creates and sees them; accepting goes through accept_invite()
-create policy "patient manages invites" on public.invites for all
-  using (public.my_role(journal_id) = 'patient')
-  with check (public.my_role(journal_id) = 'patient');
+create policy "patient manages invites" on public.invites for all to authenticated
+  using (private.my_role(journal_id) = 'patient')
+  with check (private.my_role(journal_id) = 'patient');
 
 -- Create a journal and join it as the person checking in, in one step
 create or replace function public.create_journal(p_patient_name text, p_supporter_name text default null)
@@ -144,6 +157,15 @@ revoke execute on function public.create_journal(text, text) from public, anon;
 revoke execute on function public.accept_invite(text, text) from public, anon;
 grant execute on function public.create_journal(text, text) to authenticated;
 grant execute on function public.accept_invite(text, text) to authenticated;
+
+-- Indexes for foreign keys (fast cascades when an account or journal is deleted)
+create index if not exists entries_user_id_idx         on public.entries (user_id);
+create index if not exists invites_journal_id_idx      on public.invites (journal_id);
+create index if not exists invites_created_by_idx      on public.invites (created_by);
+create index if not exists invites_used_by_idx         on public.invites (used_by);
+create index if not exists journal_members_user_id_idx on public.journal_members (user_id);
+create index if not exists journals_created_by_idx     on public.journals (created_by);
+create index if not exists private_entries_user_id_idx on public.private_entries (user_id);
 
 -- Realtime (live updates between the two phones)
 alter publication supabase_realtime add table public.journals, public.entries, public.private_entries;

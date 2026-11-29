@@ -44,7 +44,7 @@ With Supabase, people sign in with an emailed code (no passwords). The person ch
 
 ### Privacy test
 
-`node tests/rls-test.mjs` signs up three throwaway users (person checking in, supporter, outsider) and checks that the database blocks every way of reading or writing what they shouldn't. It needs anonymous sign-ins switched on while it runs.
+Paste `supabase/rls_test.sql` into the SQL editor and run it. It creates three throwaway users (person checking in, supporter, outsider), tries every way of reading or writing what they shouldn't, and reports PASS/FAIL. Everything is rolled back, so nothing is saved. Run it after any change to the database rules.
 
 ## Roadmap
 
@@ -64,6 +64,6 @@ With Supabase, people sign in with an emailed code (no passwords). The person ch
 - `store.js`: storage adapter (claude / supabase / local)
 - `config.js`: Supabase project URL and publishable key
 - `vendor/`: Supabase JS client, bundled so the app doesn't depend on a CDN
-- `tests/rls-test.mjs`: database privacy test
+- `supabase/rls_test.sql`: database privacy test (30 checks)
 - `sw.js`, `manifest.webmanifest`, `icons/`: installable app
 - `supabase/schema.sql`: tables, privacy rules, create-journal and accept-invite functions

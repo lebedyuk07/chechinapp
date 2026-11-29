@@ -33,6 +33,37 @@
     <div class="letter" id="letter" hidden><div class="from"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/></svg><span id="letterfrom"></span></div>
       <p id="lettertext"></p></div>
 
+    <div id="auth" class="card welcome pt" hidden>
+      <h2>Sign in</h2>
+      <p class="sub">We'll email you a code. No password needed. The same email works on any device.</p>
+      <form id="a-send">
+        <div class="field"><label for="a-email">Email</label><input type="email" id="a-email" autocomplete="email" required style="width:100%" placeholder="you@example.com"></div>
+        <button class="btn" type="submit">Email me a code</button>
+      </form>
+      <form id="a-verify" hidden>
+        <p style="margin:0">Check <b id="a-sent"></b> and enter the code. You can also just tap the link in the email.</p>
+        <div class="field"><label for="a-code">Code</label><input type="text" id="a-code" inputmode="numeric" autocomplete="one-time-code" maxlength="10" required style="width:180px;letter-spacing:.2em;font-size:20px"></div>
+        <div class="row"><button class="btn" type="submit">Sign in</button><button class="btn ghost" type="button" id="a-back">Use a different email</button></div>
+      </form>
+      <p class="status" id="a-status"></p>
+    </div>
+
+    <form id="join" class="card welcome pt" hidden>
+      <h2>Set up your journal</h2>
+      <p class="sub">Signed in as <span id="j-email"></span>.</p>
+      <div class="field"><div class="seg" id="j-mode"></div></div>
+      <div id="j-start" class="names">
+        <label>Your name<input type="text" id="j-pname" maxlength="40" autocomplete="off" placeholder="A name or nickname"></label>
+        <label>Supporter's name <span class="hint">(optional, you can invite them later)</span><input type="text" id="j-sname" maxlength="40" autocomplete="off" placeholder="Leave empty if it's just you"></label>
+      </div>
+      <div id="j-join" class="names" hidden>
+        <label>Your name<input type="text" id="j-myname" maxlength="40" autocomplete="off" placeholder="How they'll see you"></label>
+        <label>Invite code<input type="text" id="j-code" maxlength="20" autocomplete="off" autocapitalize="characters" placeholder="e.g. 3F9A0C21BE"></label>
+      </div>
+      <div class="row" style="margin-top:16px"><button class="btn" type="submit">Continue</button><button class="btn ghost" type="button" id="j-signout">Sign out</button></div>
+      <p class="status" id="j-status"></p>
+    </form>
+
     <form id="welcome" class="card welcome pt" hidden>
       <h2>Welcome</h2>
       <p class="sub">A few seconds of setup. You can change any of this later in Setup.</p>
@@ -97,7 +128,17 @@
       </div>
       <div class="row" style="margin-top:14px"><button class="btn" type="button" id="s-nsave">Save names</button><span class="status" id="s-nstatus"></span></div>
     </div>
-    <div class="card">
+    <div class="card pt" id="invcard" hidden>
+      <h2 id="invtitle">Invite a supporter</h2>
+      <p class="sub" id="invhint" style="margin:0 0 12px"></p>
+      <div class="row"><button class="btn" type="button" id="inv-make">Create invite code</button><span class="status" id="inv-status"></span></div>
+      <div id="inv-out" hidden style="margin-top:14px">
+        <div class="daycount" style="margin:0"><b id="inv-code" style="letter-spacing:.12em"></b></div>
+        <input type="text" id="inv-link" readonly style="width:100%;margin-top:10px">
+        <div class="row" style="margin-top:10px"><button class="btn ghost" type="button" id="inv-copy">Copy invite message</button></div>
+      </div>
+    </div>
+    <div class="card" id="rolecard">
       <h2>Who's on this device?</h2>
       <div class="roles" id="rolepick2"></div>
     </div>
@@ -118,10 +159,17 @@
       <h2>Sharing and privacy</h2>
       <p style="margin:0" id="sharetext"></p>
     </div>
+    <div class="card" id="acccard" hidden>
+      <h2>Account</h2>
+      <p style="margin:0 0 12px">Signed in as <b id="acc-email"></b></p>
+      <button class="btn ghost" type="button" id="acc-signout">Sign out</button>
+    </div>
   </section>
 
   <footer id="foot">Not a medical tool and not for emergencies. Bring what you notice to a doctor or prescriber. Crisis support in Canada: call or text 988. In an emergency, call 911.</footer>
 </div>
+<script src="config.js"></script>
+<script src="vendor/supabase-2.119.2.min.js"></script>
 <script src="store.js"></script>
 <script src="app.js"></script>
 </body>

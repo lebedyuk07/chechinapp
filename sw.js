@@ -1,6 +1,6 @@
 /* Offline support. Bump VERSION whenever app files change so phones pick up the update. */
-const VERSION = 'checkin-v2';
-const SHELL = ['./', 'index.html', 'styles.css', 'store.js', 'app.js', 'manifest.webmanifest', 'icons/icon.svg', 'icons/icon-192.png', 'icons/icon-512.png'];
+const VERSION = 'checkin-v3';
+const SHELL = ['./', 'index.html', 'styles.css', 'config.js', 'vendor/supabase-2.119.2.min.js', 'store.js', 'app.js', 'manifest.webmanifest', 'icons/icon.svg', 'icons/icon-192.png', 'icons/icon-512.png'];
 
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(VERSION).then(c => c.addAll(SHELL)));

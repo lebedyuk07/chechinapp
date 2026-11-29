@@ -114,6 +114,7 @@ for(const id of ['s-pname','s-sname'])$(id).addEventListener('input',()=>$('s-ns
 $('s-nsave').addEventListener('click',async()=>{if(!db)return;
  const p=clean($('s-pname').value),s=clean($('s-sname').value);
  if(!p){$('s-nstatus').textContent='The person checking in needs a name.';return}
+ if(!s&&role===SP&&backend==='supabase'){$('s-nstatus').textContent='Your name as the supporter can\'t be empty.';return}
  $('s-nstatus').textContent='Saving…';
  try{await saveSettings({names:{patient:p,supporter:s}});$('s-nstatus').textContent='Saved.';if(!s&&role===SP)await setRole(PT);renderEverything()}
  catch(e){$('s-nstatus').textContent="Couldn't save."}});
@@ -186,7 +187,7 @@ function renderMedList(){const el=$('medlist');
 $('s-add').addEventListener('click',()=>{draft.push({id:'m'+Date.now().toString(36),name:'',start:''});renderMedList();
  const ins=$('medlist').querySelectorAll('input[data-k=name]');ins[ins.length-1]?.focus()});
 function renderHeader(){
- $('apptitle').textContent=settings.names.supporter?'Our daily check-in':'My daily check-in';
+ $('apptitle').textContent=!settings.names.patient?'Daily check-in':settings.names.supporter?'Our daily check-in':'My daily check-in';
  const d=$('daycount'),ms=(settings.meds||[]).filter(m=>m.start);
  if(!settings.names.patient){d.innerHTML='';return}
  if(!ms.length){d.innerHTML='<span class="sub" style="margin:0">Add medications and start dates in Setup to count the days.</span>';return}
@@ -201,6 +202,7 @@ $('s-save').addEventListener('click',async()=>{if(!db)return;$('s-status').textC
 function renderShare(){
  const t=$('sharetext');
  if(backend==='claude')t.innerHTML=`Open this page's Share menu and invite ${esc(settings.names.supporter?(role===SP?P():S()):'your supporter')} as an <b>Editor</b>. Each of you writes from your own account. ${esc(P())} can keep any entry, or just their words, private; those parts are saved to their own account only. ${esc(poss(P()))} own "Copy summary for doctor" always includes everything.`;
+ else if(backend==='supabase')t.innerHTML=`Your journal is stored online and only the people in it can open it. ${esc(settings.names.supporter?S()+' sees':'A supporter would see')} the entries ${esc(P())} shares. Entries marked "Only me", and words hidden with "Hide my words", are locked to ${esc(poss(P()))} account by the database's own rules, not just hidden on screen.`;
  else t.innerHTML='For now your journal is saved <b>only in this browser on this device</b>. Nothing is sent anywhere. Accounts, sharing with a supporter on their own phone, and server-enforced private entries are coming next. Until then, anyone using this device can open the journal, so "Only me" entries are hidden from the supporter\'s view but not locked.'}
 
 /* timeline */
@@ -280,18 +282,80 @@ function summary(){const m=byDate(),all=Object.keys(m).sort(),ds=all.slice(-60);
 $('copysum').addEventListener('click',async()=>{try{await navigator.clipboard.writeText(summary());$('copystatus').textContent='Copied. Paste it into a note before the next appointment.'}catch(e){$('copystatus').textContent='Copy was blocked here. Try opening the page on its own.'}});
 
 function renderAll(){renderHeader();renderDays();draw()}
-function renderEverything(){renderWelcome();renderRoles();renderNames();renderMessage();renderShare();renderMedList();renderAll();renderForm()}
+function renderEverything(){renderWelcome();renderRoles();renderNames();renderMessage();renderShare();renderMedList();renderAll();renderForm();if(typeof renderAccount==='function')renderAccount()}
 renderEverything();
+
+/* ---------- accounts (Supabase) ---------- */
+let conn={};
+const authMsg=e=>{const m=String(e?.message||e||'');
+ if(/rate limit|security purposes/i.test(m))return 'Too many emails in a short time. Please wait a few minutes and try again.';
+ if(/expired|invalid/i.test(m)&&/token|otp|code/i.test(m))return "That code didn't work or has expired. Request a new one.";
+ if(/invite not valid/i.test(m))return "That invite code isn't valid. It may be used already or expired (codes last 7 days).";
+ if(/already in this journal/i.test(m))return "You're already in this journal.";
+ if(/fetch|network/i.test(m))return "Can't reach the server. Check your connection.";
+ return 'Something went wrong: '+m};
+try{const q=new URLSearchParams(location.search).get('invite');
+ if(q){localStorage.setItem('ck-invite',q.toUpperCase().replace(/[^0-9A-F]/g,'').slice(0,20));history.replaceState(null,'',location.pathname)}}catch(e){}
+const pendingInvite=()=>{try{return localStorage.getItem('ck-invite')||''}catch(e){return ''}};
+
+function showGate(id){ // a full-screen step before the journal: sign in, join, or offline
+ for(const g of ['auth','join'])$(g).hidden=g!==id;
+ document.querySelector('.tabs').hidden=true;$('welcome').hidden=true;$('needrole').hidden=true;$('form').hidden=true;$('letter').hidden=true}
+
+let authEmail='';
+$('a-send').addEventListener('submit',async e=>{e.preventDefault();
+ const email=$('a-email').value.trim();if(!email)return;
+ $('a-status').textContent='Sending…';
+ try{await conn.auth.sendCode(email);authEmail=email;$('a-sent').textContent=email;$('a-send').hidden=true;$('a-verify').hidden=false;$('a-status').textContent='';$('a-code').focus()}
+ catch(err){$('a-status').textContent=authMsg(err)}});
+$('a-verify').addEventListener('submit',async e=>{e.preventDefault();
+ $('a-status').textContent='Checking…';
+ try{await conn.auth.verifyCode(authEmail,$('a-code').value);location.reload()}
+ catch(err){$('a-status').textContent=authMsg(err)}});
+$('a-back').addEventListener('click',()=>{$('a-send').hidden=false;$('a-verify').hidden=true;$('a-status').textContent=''});
+
+let jMode='start';
+function renderJoin(){
+ $('j-email').textContent=conn.email||'';
+ const el=$('j-mode');el.innerHTML=[['start',"I'm starting my own check-in"],['join','I have an invite code']].map(([k,t])=>`<button type="button" data-k="${k}" aria-pressed="${jMode===k}">${t}</button>`).join('');
+ el.querySelectorAll('button').forEach(b=>b.addEventListener('click',()=>{jMode=b.dataset.k;renderJoin()}));
+ $('j-start').hidden=jMode!=='start';$('j-join').hidden=jMode!=='join';
+ $('j-pname').required=jMode==='start';$('j-code').required=jMode==='join';$('j-myname').required=jMode==='join'}
+$('join').addEventListener('submit',async e=>{e.preventDefault();$('j-status').textContent='Setting up…';
+ try{
+  if(jMode==='start'){const p=clean($('j-pname').value);if(!p)throw 'Add your name first.';await conn.journal.create(p,clean($('j-sname').value))}
+  else{await conn.journal.join($('j-code').value.trim(),clean($('j-myname').value));try{localStorage.removeItem('ck-invite')}catch(e){}}
+  location.reload()}
+ catch(err){$('j-status').textContent=typeof err==='string'?err:authMsg(err)}});
+for(const id of ['j-signout','acc-signout'])$(id).addEventListener('click',async()=>{await conn.auth.signOut();try{localStorage.removeItem('ck-role')}catch(e){}location.reload()});
+
+$('inv-make').addEventListener('click',async()=>{$('inv-status').textContent='Creating…';
+ try{const {code}=await conn.journal.invite(conn.journalId);
+  const link=location.origin+location.pathname+'?invite='+code;
+  $('inv-code').textContent=code;$('inv-link').value=link;$('inv-out').hidden=false;$('inv-status').textContent=''}
+ catch(err){$('inv-status').textContent=authMsg(err)}});
+$('inv-copy').addEventListener('click',async()=>{const t=`Join my daily check-in as my supporter: ${$('inv-link').value}\nOr enter this code after signing in: ${$('inv-code').textContent}`;
+ try{await navigator.clipboard.writeText(t);$('inv-status').textContent='Copied. Send it in a message.'}catch(e){$('inv-link').select();$('inv-status').textContent='Copy the link above.'}});
+function renderAccount(){const on=backend==='supabase';
+ $('acccard').hidden=!on;$('rolecard').hidden=on;$('invcard').hidden=!on||role!==PT;
+ if(!on)return;$('acc-email').textContent=conn.email||'';
+ $('invtitle').textContent=settings.names.supporter?'Invite '+S():'Invite a supporter';
+ $('invhint').textContent=`They sign in on their own phone and can then see your shared entries. "Only me" entries stay locked to your account. The code works once and lasts 7 days.`}
 
 /* connect */
 (async()=>{
  const timer=setTimeout(()=>{if(!db)$('savestatus').textContent='Still connecting to your journal…'},10000);
- ({db,user,backend}=await Store.connect());
+ conn=await Store.connect();({db,user,backend}=conn);
+ if(backend==='supabase'&&!db){clearTimeout(timer);
+  if(conn.need==='signin'){showGate('auth');conn.auth.onSignIn(()=>location.reload());return}
+  if(conn.need==='journal'){if(pendingInvite()){jMode='join';$('j-code').value=pendingInvite()}renderJoin();showGate('join');return}
+  showGate('auth');$('a-send').hidden=true;$('a-status').textContent="Can't reach the server right now. Check your connection and reload.";return}
+ if(backend==='supabase')role=normRole(conn.role);
  if(!db){clearTimeout(timer);$('needrole').hidden=false;$('needrole').innerHTML='<h2>Storage is turned off</h2><p class="sub">This browser is blocking storage, so the journal can\'t save. Try a normal (not private) window.</p>';$('form').hidden=true;return}
  uid=user?await user.id():null;
  try{const c=user?await user.can('data.write'):null;if(c===false)canWrite=false}catch(e){}
  if(backend==='local'){try{role=normRole(localStorage.getItem('ck-role'))}catch(e){}}
- else if(uid){try{const s=await db.doc('members/'+uid).get();if(s.exists)role=normRole(s.data().role)}catch(e){}}
+ else if(uid&&backend!=='supabase'){try{const s=await db.doc('members/'+uid).get();if(s.exists)role=normRole(s.data().role)}catch(e){}}
  let gotSettings=false,gotShared=false,gotMine=!uid,first=true;
  const ready=()=>{
   merge();

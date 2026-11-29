@@ -2,6 +2,7 @@
    IDEA: a shared notebook page: the person's side, the supporter's side, same day.
    COLOUR and TYPE: white ground, ink, rose for the person checking in (--pt), blue for the supporter (--sp); Literata titles, Inter body.
    LAYOUT: one calm column; on phones an app shell: sticky top bar, bottom tab bar, sticky save. */
+[hidden]{display:none!important}
 :root{color-scheme:light dark;
 --bg:light-dark(#ffffff,#14171c);--panel:light-dark(#f5f6f8,#1c2027);--line:light-dark(#e3e6eb,#2c323b);
 --ink:light-dark(#1b2230,#e8ebf0);--soft:light-dark(#5b6575,#9aa4b3);
@@ -38,7 +39,7 @@ input[type=range]::-moz-range-track{height:8px;border-radius:8px;background:var(
 input[type=range]::-moz-range-thumb{width:22px;height:22px;border-radius:50%;background:var(--c,var(--ink));border:4px solid var(--bg);box-shadow:0 1px 4px rgba(0,0,0,.25)}
 .val{font:600 24px Literata,serif;text-align:right}
 .ends{display:flex;justify-content:space-between;color:var(--soft);font-size:13px;margin-top:-6px;padding-right:60px}
-input[type=number],input[type=date],textarea,input[type=text]{font:16px Inter,sans-serif;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:10px 12px;min-height:44px}
+input[type=number],input[type=date],textarea,input[type=text],input[type=email]{font:16px Inter,sans-serif;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:10px 12px;min-height:44px}
 textarea{width:100%;min-height:110px;resize:vertical}
 :focus-visible{outline:3px solid var(--c,var(--sp));outline-offset:2px}
 .seg{display:flex;flex-wrap:wrap;gap:8px}

@@ -6,8 +6,9 @@
      user.id(), user.can(permission)
    Backends:
      'claude' : the claude.ai artifact runtime (claude.use('db'), claude.use('user'))
-     'local'  : this browser only (localStorage). Nothing leaves the device.
-   Next: a 'supabase' backend with real accounts; see supabase/schema.sql. */
+     'supabase': real accounts; privacy enforced by row-level security (supabase/schema.sql).
+                 Used when config.js has a Supabase URL and key.
+     'local'  : this browser only (localStorage). Nothing leaves the device. */
 (function () {
   const KEY = 'ck:';
   const listeners = new Set();
@@ -51,12 +52,139 @@
     };
   }
 
+  /* ---------- Supabase ---------- */
+  function supabaseBackend(cfg) {
+    const sb = window.supabase.createClient(cfg.supabaseUrl, cfg.supabaseKey, {
+      auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true }
+    });
+    const auth = {
+      client: sb,
+      async session() { const { data } = await sb.auth.getSession(); return data.session; },
+      async sendCode(email) {
+        const { error } = await sb.auth.signInWithOtp({ email, options: { emailRedirectTo: location.origin + location.pathname } });
+        if (error) throw error;
+      },
+      async verifyCode(email, token) {
+        const { error } = await sb.auth.verifyOtp({ email, token: token.trim(), type: 'email' });
+        if (error) throw error;
+      },
+      async signOut() { await sb.auth.signOut(); },
+      onSignIn(cb) { sb.auth.onAuthStateChange((ev, s) => { if (ev === 'SIGNED_IN' && s) setTimeout(() => cb(s)); }); }
+    };
+    const journal = {
+      async create(patientName, supporterName) {
+        const { data, error } = await sb.rpc('create_journal', { p_patient_name: patientName, p_supporter_name: supporterName || null });
+        if (error) throw error; return data;
+      },
+      async join(code, supporterName) {
+        const { data, error } = await sb.rpc('accept_invite', { p_code: code, p_supporter_name: supporterName || null });
+        if (error) throw error; return data;
+      },
+      async invite(journalId) {
+        const { data, error } = await sb.from('invites').insert({ journal_id: journalId }).select('code, expires_at').single();
+        if (error) throw error; return data;
+      }
+    };
+    return { sb, auth, journal };
+  }
+
+  /* Maps the app's document paths onto tables for one journal (J) and one user (U). */
+  function supabaseDb(sb, J, U) {
+    const META = ['date', 'uid', 'role', 'private', 'notesHidden', 'updatedAt', 'vis'];
+    const strip = v => { const o = {}; for (const k in v) if (!META.includes(k)) o[k] = v[k]; return o; };
+    const ok = r => { if (r.error) throw r.error; return r.data; };
+    const ts = s => Date.parse(s) || 0;
+    const docOf = (id, v) => ({ id, exists: v != null, data: () => v });
+
+    const fetchSettings = async () => {
+      const r = ok(await sb.from('journals').select('patient_name, supporter_name, message, meds').eq('id', J).maybeSingle());
+      return docOf('main', r && { meds: r.meds || [], names: { patient: r.patient_name || '', supporter: r.supporter_name || '' }, message: r.message || '' });
+    };
+    const fetchEntries = async () => ok(await sb.from('entries').select('*').eq('journal_id', J)).map(r =>
+      docOf(r.entry_date + '_' + r.user_id + '_' + r.role, {
+        ...(r.data || {}), date: r.entry_date, uid: r.user_id, role: r.role, updatedAt: ts(r.updated_at),
+        ...(r.is_private ? { private: true } : {}), ...(r.notes_hidden ? { notesHidden: true } : {})
+      }));
+    const fetchMine = async () => ok(await sb.from('private_entries').select('*').eq('journal_id', J).eq('user_id', U)).map(r =>
+      docOf('e_' + r.entry_date, { ...(r.data || {}), date: r.entry_date, vis: r.visibility, updatedAt: ts(r.updated_at) }));
+
+    /* Live updates: any change to a table re-runs that table's listeners. */
+    const subs = { journals: new Set(), entries: new Set(), private_entries: new Set() };
+    const fire = t => { for (const f of subs[t]) f(); };
+    sb.channel('journal-' + J)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'journals', filter: 'id=eq.' + J }, () => fire('journals'))
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'entries', filter: 'journal_id=eq.' + J }, () => fire('entries'))
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'private_entries', filter: 'journal_id=eq.' + J }, () => fire('private_entries'))
+      .subscribe();
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) for (const t in subs) fire(t); });
+    const listen = (table, fetcher, wrap) => (cb, onErr) => {
+      const f = () => fetcher().then(v => cb(wrap(v)), e => onErr && onErr(e));
+      subs[table].add(f); f(); return () => subs[table].delete(f);
+    };
+    const now = () => new Date().toISOString();
+    const upsertEntry = async v => { ok(await sb.from('entries').upsert({
+      journal_id: J, user_id: U, role: v.role, entry_date: v.date,
+      is_private: !!v.private, notes_hidden: !!v.notesHidden,
+      data: v.private ? {} : strip(v), updated_at: now()
+    }, { onConflict: 'journal_id,user_id,role,entry_date' })); fire('entries'); };
+    const privateDoc = date => ({
+      set: async v => { ok(await sb.from('private_entries').upsert({
+        journal_id: J, user_id: U, entry_date: date, visibility: v.vis, data: strip(v), updated_at: now()
+      }, { onConflict: 'journal_id,user_id,entry_date' })); fire('private_entries'); },
+      delete: async () => { ok(await sb.from('private_entries').delete().eq('journal_id', J).eq('user_id', U).eq('entry_date', date)); fire('private_entries'); }
+    });
+
+    function doc(path) {
+      const [col, id] = path.split('/');
+      if (col === 'settings') return {
+        get: fetchSettings,
+        set: async v => { ok(await sb.from('journals').update({
+          patient_name: v.names.patient, supporter_name: v.names.supporter || null,
+          message: v.message || null, meds: v.meds || [], updated_at: now()
+        }).eq('id', J)); fire('journals'); },
+        onSnapshot: listen('journals', fetchSettings, d => d)
+      };
+      if (col === 'members') return {
+        get: async () => docOf(id, ok(await sb.from('journal_members').select('role').eq('journal_id', J).eq('user_id', id).maybeSingle())),
+        set: async () => {}   // role is fixed when you create or join a journal
+      };
+      if (col === 'entries') return { set: upsertEntry };
+      throw new Error('Unknown path ' + path);
+    }
+    function collection(path) {
+      if (path === 'entries') return { onSnapshot: listen('entries', fetchEntries, docs => ({ docs })) };
+      if (path === 'data/users/' + U) return {
+        doc: id => privateDoc(id.replace(/^e_/, '')),
+        onSnapshot: listen('private_entries', fetchMine, docs => ({ docs }))
+      };
+      throw new Error('Unknown collection ' + path);
+    }
+    return { doc, collection };
+  }
+
   async function connect() {
     if (typeof claude !== 'undefined' && claude && typeof claude.use === 'function') {
       try {
         const [db, user] = await Promise.all([claude.use('db'), claude.use('user')]);
         if (db) return { backend: 'claude', db, user };
       } catch (e) {}
+    }
+    const cfg = window.CHECKIN_CONFIG || {};
+    if (cfg.supabaseUrl && cfg.supabaseKey && window.supabase) {
+      const { sb, auth, journal } = supabaseBackend(cfg);
+      const base = { backend: 'supabase', auth, journal, db: null, user: null };
+      let session;
+      try { session = await auth.session(); } catch (e) { return { ...base, need: 'offline' }; }
+      if (!session) return { ...base, need: 'signin' };
+      const U = session.user.id, email = session.user.email || '';
+      const { data: mem, error } = await sb.from('journal_members').select('journal_id, role').eq('user_id', U).order('joined_at').limit(1);
+      if (error) return { ...base, need: 'offline', email };
+      if (!mem.length) return { ...base, need: 'journal', email };
+      return {
+        ...base, email, journalId: mem[0].journal_id, role: mem[0].role,
+        db: supabaseDb(sb, mem[0].journal_id, U),
+        user: { id: async () => U, can: async () => true }
+      };
     }
     try { localStorage.setItem('ck-test', '1'); localStorage.removeItem('ck-test'); } catch (e) { return { backend: 'none', db: null, user: null }; }
     return localBackend();

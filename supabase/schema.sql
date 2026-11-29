@@ -1,4 +1,4 @@
--- Daily Check-in: Supabase schema (DRAFT, not wired to the app yet)
+-- Daily Check-in: Supabase schema
 -- Run in the Supabase SQL editor. Every table has row-level security on, so the
 -- database itself decides who can read what. The app UI is not trusted.
 --
@@ -10,7 +10,7 @@
 --   private_entries   <- data/users/{uid}  the full entry, readable ONLY by its author
 --   invites                                one-time codes to add a supporter
 
-create extension if not exists pgcrypto;
+create extension if not exists pgcrypto with schema extensions;
 
 create table public.journals (
   id             uuid primary key default gen_random_uuid(),
@@ -58,7 +58,7 @@ create table public.private_entries (
 );
 
 create table public.invites (
-  code       text primary key default encode(gen_random_bytes(9), 'base64'),
+  code       text primary key default upper(encode(extensions.gen_random_bytes(5), 'hex')),  -- 10 chars, easy to type
   journal_id uuid not null references public.journals on delete cascade,
   role       text not null default 'supporter' check (role = 'supporter'),
   created_by uuid not null default auth.uid() references auth.users on delete cascade,
@@ -120,19 +120,30 @@ begin
   return j;
 end $$;
 
--- Supporter joins with a code the patient shared
-create or replace function public.accept_invite(p_code text)
+-- Supporter joins with a code the patient shared (and fills in their name if the patient left it empty)
+create or replace function public.accept_invite(p_code text, p_supporter_name text default null)
 returns uuid language plpgsql security definer set search_path = public as $$
 declare inv invites;
 begin
   if auth.uid() is null then raise exception 'not signed in'; end if;
-  select * into inv from invites where code = p_code and used_by is null and expires_at > now() for update;
+  select * into inv from invites where code = upper(trim(p_code)) and used_by is null and expires_at > now() for update;
   if not found then raise exception 'invite not valid'; end if;
-  insert into journal_members (journal_id, user_id, role) values (inv.journal_id, auth.uid(), inv.role)
-  on conflict (journal_id, user_id) do nothing;
-  update invites set used_by = auth.uid(), used_at = now() where code = p_code;
+  if exists (select 1 from journal_members where journal_id = inv.journal_id and user_id = auth.uid()) then
+    raise exception 'already in this journal';
+  end if;
+  insert into journal_members (journal_id, user_id, role) values (inv.journal_id, auth.uid(), inv.role);
+  update invites set used_by = auth.uid(), used_at = now() where code = inv.code;
+  if nullif(trim(p_supporter_name), '') is not null then
+    update journals set supporter_name = coalesce(nullif(supporter_name, ''), left(trim(p_supporter_name), 40)) where id = inv.journal_id;
+  end if;
   return inv.journal_id;
 end $$;
+
+-- Only signed-in users may call the functions
+revoke execute on function public.create_journal(text, text) from public, anon;
+revoke execute on function public.accept_invite(text, text) from public, anon;
+grant execute on function public.create_journal(text, text) to authenticated;
+grant execute on function public.accept_invite(text, text) to authenticated;
 
 -- Realtime (live updates between the two phones)
 alter publication supabase_realtime add table public.journals, public.entries, public.private_entries;

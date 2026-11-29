@@ -33,7 +33,7 @@ Then open the address it prints. On a phone on the same Wi-Fi, open `http://<you
 | `supabase` | `config.js` has a Supabase URL + key (default) | Supabase Postgres, privacy enforced by row-level security |
 | `local`    | No Supabase config                           | This browser only (`localStorage`)                 |
 
-With Supabase, people sign in with an emailed code (no passwords). The person checking in creates the journal and invites up to 5 supporters with one-time codes, and can remove them later. "Only me" entries and hidden words live in `private_entries`, which only their author can read, enforced by the database.
+With Supabase, people sign in with an emailed link (no passwords). The person checking in creates the journal and invites up to 5 supporters with one-time codes, and can remove them later. "Only me" entries and hidden words live in `private_entries`, which only their author can read, enforced by the database.
 
 `config.js` holds the **publishable** key, which is meant to be public. Never put a secret or service-role key in this repo.
 

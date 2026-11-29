@@ -8,6 +8,8 @@
 --ink:light-dark(#1b2230,#e8ebf0);--soft:light-dark(#5b6575,#9aa4b3);
 --pt:light-dark(#c8455c,#ef7f92);--ptbg:light-dark(#fbeef0,#2b1d21);
 --sp:light-dark(#2b67a8,#7fb2ec);--spbg:light-dark(#ecf2fa,#1a2433);
+--s2:light-dark(#2f7d4f,#7fd1a0);--s2bg:light-dark(#ebf6ef,#1a2b21);--s3:light-dark(#7a4cb0,#c3a2ee);--s3bg:light-dark(#f3eefa,#251d31);
+--s4:light-dark(#9a5b00,#f0b45a);--s4bg:light-dark(#fdf3e3,#2d2314);--s5:light-dark(#1f7a80,#7fd0d6);--s5bg:light-dark(#e8f5f6,#17292b);
 --warn:light-dark(#8a5a00,#f0c065);--warnbg:light-dark(#fff6e0,#2e2615)}
 :root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
 *{box-sizing:border-box;min-width:0}
@@ -74,7 +76,7 @@ h3.grp{font:600 14px Inter,sans-serif;color:var(--soft);margin:16px 0 8px}h3.grp
 footer{color:var(--soft);font-size:14px;margin-top:30px;border-top:1px solid var(--line);padding-top:16px}
 @media(max-width:600px){.pair,.roles{grid-template-columns:minmax(0,1fr)}}
 .letter{background:var(--ptbg);border-radius:16px;padding:16px 18px;margin-bottom:16px}
-.letter .from{display:flex;align-items:center;gap:8px;font-weight:600;color:var(--sp);font-size:14px;margin-bottom:4px}
+.letter .from{display:flex;align-items:center;gap:8px;font-weight:600;color:var(--c,var(--sp));font-size:14px;margin-bottom:4px}
 .letter .from svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.8}
 .letter p{margin:0;font:17px/1.5 Literata,Georgia,serif}
 .saverow{margin-top:8px}
@@ -117,3 +119,7 @@ footer{color:var(--soft);font-size:14px;margin-top:30px;border-top:1px solid var
 .welcome p{margin:0 0 14px}
 .notice{font-size:14px;color:var(--soft);background:var(--bg);border:1px dashed var(--line);border-radius:10px;padding:10px 12px;margin-top:12px}
 textarea.msg{min-height:90px}
+.suprow{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:10px 0;border-bottom:1px solid var(--line)}
+.btn.sm{min-height:40px;padding:6px 14px;font-size:14px}
+.btn[data-armed]{border-color:var(--warn);color:var(--warn)}
+.btn:disabled{opacity:.5;cursor:default}

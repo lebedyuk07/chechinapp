@@ -2,8 +2,9 @@
 
 A calm, private daily check-in for mood, sleep, medication and side effects, built for anyone who's struggling. It also works with an optional supporter (partner, friend, family member) who logs how the person seemed, side by side.
 
-- Everyone picks their own names: the person checking in and, optionally, their supporter.
-- The supporter can write a personal message that shows at the top of every check-in.
+- Everyone picks their own name: the person checking in and up to 5 supporters (partner, friends, family).
+- Each supporter can write a personal message that shows at the top of every check-in, and the person checking in can keep a note to themself.
+- The person checking in invites supporters with one-time codes and can remove anyone at any time; removed supporters lose access immediately.
 - Each entry can be shared fully, shared without the written notes, or kept "Only me".
 - Several medications, each with its own start date; a day counter and before-vs-on-meds comparisons.
 - 30-day mood chart, day-by-day timeline, and a "Copy summary for doctor".
@@ -32,7 +33,7 @@ Then open the address it prints. On a phone on the same Wi-Fi, open `http://<you
 | `supabase` | `config.js` has a Supabase URL + key (default) | Supabase Postgres, privacy enforced by row-level security |
 | `local`    | No Supabase config                           | This browser only (`localStorage`)                 |
 
-With Supabase, people sign in with an emailed code (no passwords). The person checking in creates the journal and can invite one supporter with a one-time code. "Only me" entries and hidden words live in `private_entries`, which only their author can read, enforced by the database.
+With Supabase, people sign in with an emailed code (no passwords). The person checking in creates the journal and invites up to 5 supporters with one-time codes, and can remove them later. "Only me" entries and hidden words live in `private_entries`, which only their author can read, enforced by the database.
 
 `config.js` holds the **publishable** key, which is meant to be public. Never put a secret or service-role key in this repo.
 
@@ -44,7 +45,7 @@ With Supabase, people sign in with an emailed code (no passwords). The person ch
 
 ### Privacy test
 
-Paste `supabase/rls_test.sql` into the SQL editor and run it. It creates three throwaway users (person checking in, supporter, outsider), tries every way of reading or writing what they shouldn't, and reports PASS/FAIL. Everything is rolled back, so nothing is saved. Run it after any change to the database rules.
+Paste `supabase/rls_test.sql` into the SQL editor and run it. It creates throwaway users (person checking in, two supporters, an outsider), tries every way of reading or writing what they shouldn't (including after being removed), and reports PASS/FAIL. Everything is rolled back, so nothing is saved. Run it after any change to the database rules.
 
 ## Roadmap
 
@@ -64,6 +65,6 @@ Paste `supabase/rls_test.sql` into the SQL editor and run it. It creates three t
 - `store.js`: storage adapter (claude / supabase / local)
 - `config.js`: Supabase project URL and publishable key
 - `vendor/`: Supabase JS client, bundled so the app doesn't depend on a CDN
-- `supabase/rls_test.sql`: database privacy test (30 checks)
+- `supabase/rls_test.sql`: database privacy test (47 checks)
 - `sw.js`, `manifest.webmanifest`, `icons/`: installable app
 - `supabase/schema.sql`: tables, privacy rules, create-journal and accept-invite functions

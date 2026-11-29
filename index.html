@@ -30,8 +30,7 @@
   </div>
 
   <section class="view" id="v-today">
-    <div class="letter" id="letter" hidden><div class="from"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/></svg><span id="letterfrom"></span></div>
-      <p id="lettertext"></p></div>
+    <div id="letters"></div>
 
     <div id="auth" class="card welcome pt" hidden>
       <h2>Sign in</h2>
@@ -54,7 +53,7 @@
       <div class="field"><div class="seg" id="j-mode"></div></div>
       <div id="j-start" class="names">
         <label>Your name<input type="text" id="j-pname" maxlength="40" autocomplete="off" placeholder="A name or nickname"></label>
-        <label>Supporter's name <span class="hint">(optional, you can invite them later)</span><input type="text" id="j-sname" maxlength="40" autocomplete="off" placeholder="Leave empty if it's just you"></label>
+        <p class="hint" style="margin:0;align-self:end">You can invite up to 5 supporters from Setup once you're in. Each one picks their own name.</p>
       </div>
       <div id="j-join" class="names" hidden>
         <label>Your name<input type="text" id="j-myname" maxlength="40" autocomplete="off" placeholder="How they'll see you"></label>
@@ -123,20 +122,24 @@
       <h2>Names</h2>
       <p class="sub" style="margin:0 0 12px">Use whatever you like: a real name, a nickname, anything.</p>
       <div class="names">
-        <label>Person checking in<input type="text" id="s-pname" maxlength="40" autocomplete="off" placeholder="A name or nickname"></label>
-        <label>Supporter <span class="hint">(optional)</span><input type="text" id="s-sname" maxlength="40" autocomplete="off" placeholder="Leave empty if it's just you"></label>
+        <label><span id="s-pname-label">Person checking in</span><input type="text" id="s-pname" maxlength="40" autocomplete="off" placeholder="A name or nickname"></label>
+        <label id="s-sname-wrap">Supporter <span class="hint">(optional)</span><input type="text" id="s-sname" maxlength="40" autocomplete="off" placeholder="Leave empty if it's just you"></label>
       </div>
-      <div class="row" style="margin-top:14px"><button class="btn" type="button" id="s-nsave">Save names</button><span class="status" id="s-nstatus"></span></div>
+      <div class="row" style="margin-top:14px"><button class="btn" type="button" id="s-nsave">Save</button><span class="status" id="s-nstatus"></span></div>
     </div>
-    <div class="card pt" id="invcard" hidden>
-      <h2 id="invtitle">Invite a supporter</h2>
-      <p class="sub" id="invhint" style="margin:0 0 12px"></p>
-      <div class="row"><button class="btn" type="button" id="inv-make">Create invite code</button><span class="status" id="inv-status"></span></div>
-      <div id="inv-out" hidden style="margin-top:14px">
-        <div class="daycount" style="margin:0"><b id="inv-code" style="letter-spacing:.12em"></b></div>
-        <input type="text" id="inv-link" readonly style="width:100%;margin-top:10px">
-        <div class="row" style="margin-top:10px"><button class="btn ghost" type="button" id="inv-copy">Copy invite message</button></div>
+    <div class="card" id="supcard" hidden>
+      <h2 id="suptitle">Your supporters</h2>
+      <div id="suplist"></div>
+      <div id="invbox" style="margin-top:16px">
+        <p class="sub" id="invhint" style="margin:0 0 12px"></p>
+        <div class="row"><button class="btn" type="button" id="inv-make">Create invite code</button></div>
+        <div id="inv-out" hidden style="margin-top:14px">
+          <div class="daycount" style="margin:0"><b id="inv-code" style="letter-spacing:.12em"></b></div>
+          <input type="text" id="inv-link" readonly style="width:100%;margin-top:10px">
+          <div class="row" style="margin-top:10px"><button class="btn ghost" type="button" id="inv-copy">Copy invite message</button></div>
+        </div>
       </div>
+      <p class="status" id="inv-status"></p>
     </div>
     <div class="card" id="rolecard">
       <h2>Who's on this device?</h2>

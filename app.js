@@ -1,5 +1,7 @@
-/* Daily Check-in. Roles: 'patient' (the person checking in) and 'supporter' (optional).
-   Names are chosen by the users and stored in settings/main.names. */
+/* Daily Check-in. Roles: 'patient' (the person checking in) and 'supporter' (zero or more).
+   People:
+     supabase      : one person per journal member (key = their user id), each with their own name and message.
+     local / claude: the person checking in plus at most one supporter (key = role), names in settings/main. */
 {
 const $=id=>document.getElementById(id);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -10,17 +12,37 @@ const parse=s=>{const[a,b,c]=s.split('-').map(Number);return new Date(a,b-1,c)};
 const dayDiff=(a,b)=>Math.round((parse(b)-parse(a))/864e5);
 const fmt=s=>parse(s).toLocaleDateString(undefined,{weekday:'short',month:'short',day:'numeric'});
 const clean=s=>String(s??'').replace(/\s+/g,' ').trim().slice(0,40);
+const poss=n=>n+(/s$/i.test(n)?"'":"'s");
+const MAX_SUPPORTERS=5;
 
-/* names */
+/* ---------- people ---------- */
 const PT='patient',SP='supporter';
 const normRole=r=>r==='supporter'||r==='him'?SP:r==='patient'||r==='her'?PT:null;
+let db=null,user=null,uid=null,role=null,entries=[],canWrite=true,backend='none',loaded=false;
 let settings={meds:[],names:{patient:'',supporter:''},message:''};
+let members=[];   // supabase only: [{uid, role, name, message, joined}]
+const multi=()=>backend==='supabase';
+function people(){
+ if(multi())return members.map(m=>({key:m.uid,role:normRole(m.role)||SP,name:m.name||(m.role==='patient'?settings.names.patient:'Supporter'),message:m.message||''}))
+  .sort((a,b)=>(a.role===PT?-1:0)-(b.role===PT?-1:0));
+ const out=[{key:PT,role:PT,name:settings.names.patient,message:settings.names.supporter?'':settings.message}];
+ if(settings.names.supporter)out.push({key:SP,role:SP,name:settings.names.supporter,message:settings.message});
+ return out}
+const supporters=()=>people().filter(p=>p.role===SP);
+const myKey=()=>multi()?uid:role;
+const me=()=>people().find(p=>p.key===myKey());
+const patientKey=()=>people().find(p=>p.role===PT)?.key??PT;
+const keyOf=e=>multi()?(normRole(e.role)===PT?patientKey():e.uid):(normRole(e.role)||PT);
 const P=()=>settings.names.patient||'You';
-const S=()=>settings.names.supporter||'Supporter';
-const hasSup=()=>!!settings.names.supporter||entries.some(e=>normRole(e.role)===SP);
-const poss=n=>n+(/s$/i.test(n)?"'":"'s");
-const nameOf=r=>r===SP?S():P();
-const cls=r=>r===SP?'sp':'pt';
+const hasSup=()=>supporters().length>0||entries.some(e=>normRole(e.role)===SP);
+const joinNames=ns=>ns.length<=1?(ns[0]||''):ns.length===2?ns.join(' and '):'your supporters';
+const supLabel=()=>joinNames(supporters().map(s=>s.name))||'your supporter';
+const cap=s=>s.charAt(0).toUpperCase()+s.slice(1);
+const COLORS=[['var(--sp)','var(--spbg)'],['var(--s2)','var(--s2bg)'],['var(--s3)','var(--s3bg)'],['var(--s4)','var(--s4bg)'],['var(--s5)','var(--s5bg)']];
+function colorOf(key){if(key===patientKey())return['var(--pt)','var(--ptbg)'];
+ const i=supporters().findIndex(s=>s.key===key);return i>=0?COLORS[i%COLORS.length]:['var(--soft)','var(--panel)']}
+const nameOfKey=key=>people().find(p=>p.key===key)?.name||'Former supporter';
+const tint=key=>{const[c,b]=colorOf(key);return `--c:${c};--cb:${b}`};
 
 const SL=()=>({
  patient:[['mood','How was your mood?','Very low','Really good'],['energy','Energy','Drained','Full of energy'],['anxiety','Worry and anxiety','Calm',"Couldn't stop worrying"],
@@ -35,8 +57,8 @@ const CHANGES=GROUPS.flatMap(g=>g[1]),SIDE=new Set(GROUPS[1][1]),URG=new Set(GRO
 const DARK='Dark thoughts got worse';
 const APP=['Less','Usual','More'],MEDS=['Taken','Missed','Not started'];
 
-let db=null,user=null,uid=null,role=null,entries=[],canWrite=true,backend='none',loaded=false;
-const VIS=()=>[['all',`${S()} can see everything`,'They see your ratings and your words.','M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7z|M12 9.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5z'],
+const VIS=()=>[
+ ['all',`${cap(supLabel())} can see everything`,'They see your ratings and your words.','M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7z|M12 9.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5z'],
  ['nonotes','Hide my words','They see ratings, meds and checkboxes, not what you wrote.','M4 6h16M4 11h10M4 16h6|M16 15l5 5m0-5-5 5'],
  ['private','Only me','They only see "Private note" for this day. It still goes in your doctor summary.','M6 11h12v9H6z|M8.5 11V8a3.5 3.5 0 0 1 7 0v3']];
 const VISKEYS=['all','nonotes','private'];
@@ -60,16 +82,21 @@ const entryId=(date,r)=>r===PT?date+'_'+uid:date+'_'+uid+'_s';
 async function saveSettings(patch){
  const next={meds:settings.meds,names:settings.names,message:settings.message,...patch};
  await db.doc('settings/main').set(next);settings={...settings,...patch}}
+/* two-tap confirm for destructive buttons (no browser dialogs) */
+function confirmTap(btn,label,run){
+ if(btn.dataset.armed){delete btn.dataset.armed;return run()}
+ const orig=btn.textContent;btn.dataset.armed='1';btn.textContent=label;
+ setTimeout(()=>{if(btn.dataset.armed){delete btn.dataset.armed;btn.textContent=orig}},4000)}
 
 /* tabs */
 for(const b of document.querySelectorAll('.tabs button'))b.addEventListener('click',()=>show(b.dataset.v));
 function show(v){for(const b of document.querySelectorAll('.tabs button'))b.setAttribute('aria-selected',b.dataset.v===v);
  for(const s of ['today','timeline','setup'])$('v-'+s).hidden=s!==v; window.scrollTo(0,0); if(v==='timeline')requestAnimationFrame(draw)}
 
-/* welcome (first run) */
+/* ---------- welcome (local mode, first run) ---------- */
 let wRole=PT;
 function renderWelcome(){
- const need=loaded&&!!db&&!settings.names.patient;$('welcome').hidden=!need;
+ const need=loaded&&!!db&&!multi()&&!settings.names.patient;$('welcome').hidden=!need;
  if(!need)return;
  const el=$('w-role'),opts=[[PT,"I'm the one checking in"],[SP,"I'm the supporter"]];
  el.innerHTML=opts.map(([r,t])=>`<button type="button" data-r="${r}" aria-pressed="${wRole===r}">${t}</button>`).join('');
@@ -82,44 +109,63 @@ $('welcome').addEventListener('submit',async e=>{e.preventDefault();
  try{await saveSettings({names:{patient:p,supporter:s}});$('w-status').textContent='';await setRole(wRole);loadEntryFor(st.date);renderEverything()}
  catch(err){$('w-status').textContent="Couldn't save. Please try again."}});
 
-/* role pickers */
+/* ---------- role pickers (local mode) ---------- */
 function renderRoles(){
  const opts=[[PT,`I'm ${P()}`,'Rate your own day.']];
- if(settings.names.supporter)opts.push([SP,`I'm ${S()}`,`Write what you noticed about ${P()}.`]);
+ if(settings.names.supporter)opts.push([SP,`I'm ${settings.names.supporter}`,`Write what you noticed about ${P()}.`]);
  else opts.push([SP,"I'm a supporter",`Add a supporter name in Setup first.`]);
- const html=opts.map(([r,t,d])=>`<button type="button" class="${cls(r)}" data-r="${r}" aria-pressed="${role===r}" ${r===SP&&!settings.names.supporter?'disabled':''}><b>${esc(t)}</b>${esc(d)}</button>`).join('');
+ const html=opts.map(([r,t,d])=>`<button type="button" class="${r===SP?'sp':'pt'}" data-r="${r}" aria-pressed="${role===r}" ${r===SP&&!settings.names.supporter?'disabled':''}><b>${esc(t)}</b>${esc(d)}</button>`).join('');
  for(const id of ['rolepick1','rolepick2']){const el=$(id);el.innerHTML=html;
   for(const b of el.querySelectorAll('button'))b.addEventListener('click',()=>{setRole(b.dataset.r);loadEntryFor(st.date)})}
 }
 async function setRole(r){role=r;try{localStorage.setItem('ck-role',r)}catch(e){}merge();renderRoles();renderForm();renderMessage();renderAll();
- if(db&&uid){try{await db.doc('members/'+uid).set({role:r,updatedAt:Date.now()})}catch(e){}}}
+ if(db&&uid&&!multi()){try{await db.doc('members/'+uid).set({role:r,updatedAt:Date.now()})}catch(e){}}}
 
-/* message from the supporter */
+/* ---------- messages ---------- */
 function renderMessage(){
- const t=settings.message.trim();$('letter').hidden=!t||!loaded||!settings.names.patient;
- $('letterfrom').textContent=settings.names.supporter?'From '+S():'A note to yourself';$('lettertext').textContent=t;
- const sup=!!settings.names.supporter,canEdit=!sup||role===SP;
- $('msgtitle').textContent=sup?`Message from ${S()} to ${P()}`:'A note to yourself';
- $('msghint').textContent=sup?(canEdit?`${P()} sees this at the top of every check-in. Write whatever helps.`:`Only ${S()} can change this message.`):'Shows at the top of every check-in. Something kind you want to hear.';
- const ta=$('s-msg');if(document.activeElement!==ta&&$('s-mstatus').textContent!=='Unsaved changes')ta.value=settings.message;
- ta.readOnly=!canEdit;$('s-msave').hidden=!canEdit;ta.placeholder=sup?`Hey ${P()}, I'm here for you…`:'Be gentle with yourself today.'}
+ const ready=loaded&&!!settings.names.patient&&!!role,my=me();
+ let letters=[];
+ if(ready){
+  if(role===PT){
+   letters=supporters().filter(s=>s.message.trim()).map(s=>({from:'From '+s.name,text:s.message,key:s.key}));
+   if(my&&my.message.trim()&&(multi()||!settings.names.supporter))letters.push({from:'A note to yourself',text:my.message,key:my.key});
+  }else if(my&&my.message.trim())letters=[{from:`Your message to ${P()}`,text:my.message,key:my.key}];
+ }
+ $('letters').innerHTML=letters.map(l=>`<div class="letter" style="${tint(l.key)}"><div class="from">${ico('M3 5h18v14H3z|m3 7 9 6 9-6')}<span>${esc(l.from)}</span></div><p>${esc(l.text)}</p></div>`).join('');
+ /* setup card: everyone edits their own message (local mode: the supporter's message, or a note to self when there's no supporter) */
+ const localPatientWithSup=!multi()&&role===PT&&!!settings.names.supporter;
+ $('msgcard').hidden=!ready||!my||localPatientWithSup;
+ if($('msgcard').hidden)return;
+ const sup=role===SP,others=supporters().filter(s=>s.key!==myKey()).length;
+ $('msgtitle').textContent=sup?`Your message to ${P()}`:'A note to yourself';
+ $('msghint').textContent=sup?`${P()} sees this at the top of every check-in.${multi()&&others?' Other supporters in this journal can see it too.':''} Write whatever helps.`:'Shows at the top of every check-in. Something kind you want to hear.';
+ const ta=$('s-msg');if(document.activeElement!==ta&&$('s-mstatus').textContent!=='Unsaved changes')ta.value=my.message;
+ ta.placeholder=sup?`Hey ${P()}, I'm here for you…`:'Be gentle with yourself today.'}
 $('s-msg').addEventListener('input',()=>$('s-mstatus').textContent='Unsaved changes');
 $('s-msave').addEventListener('click',async()=>{if(!db)return;$('s-mstatus').textContent='Saving…';
- try{await saveSettings({message:$('s-msg').value.slice(0,1000)});$('s-mstatus').textContent='Saved.';renderMessage()}catch(e){$('s-mstatus').textContent="Couldn't save."}});
+ const text=$('s-msg').value.slice(0,1000);
+ try{if(multi())await db.doc('members/'+uid).set({message:text});else await saveSettings({message:text});
+  $('s-mstatus').textContent='Saved.';renderMessage()}catch(e){$('s-mstatus').textContent="Couldn't save."}});
 
-/* names in setup */
+/* ---------- names ---------- */
 function renderNames(){
- for(const[id,k]of[['s-pname','patient'],['s-sname','supporter']]){const el=$(id);if(document.activeElement!==el&&$('s-nstatus').textContent!=='Unsaved changes')el.value=settings.names[k]}}
+ const one=multi();   // accounts: you only edit your own name
+ $('s-sname-wrap').hidden=one;$('s-pname-label').textContent=one?'Your name':'Person checking in';
+ const el=$('s-pname'),el2=$('s-sname'),busy=$('s-nstatus').textContent==='Unsaved changes';
+ if(document.activeElement!==el&&!busy)el.value=one?(me()?.name||''):settings.names.patient;
+ if(document.activeElement!==el2&&!busy)el2.value=settings.names.supporter}
 for(const id of ['s-pname','s-sname'])$(id).addEventListener('input',()=>$('s-nstatus').textContent='Unsaved changes');
 $('s-nsave').addEventListener('click',async()=>{if(!db)return;
  const p=clean($('s-pname').value),s=clean($('s-sname').value);
- if(!p){$('s-nstatus').textContent='The person checking in needs a name.';return}
- if(!s&&role===SP&&backend==='supabase'){$('s-nstatus').textContent='Your name as the supporter can\'t be empty.';return}
+ if(!p){$('s-nstatus').textContent='The name can\'t be empty.';return}
  $('s-nstatus').textContent='Saving…';
- try{await saveSettings({names:{patient:p,supporter:s}});$('s-nstatus').textContent='Saved.';if(!s&&role===SP)await setRole(PT);renderEverything()}
+ try{
+  if(multi()){if(role===PT)await saveSettings({names:{patient:p,supporter:''}});else await db.doc('members/'+uid).set({name:p})}
+  else{await saveSettings({names:{patient:p,supporter:s}});if(!s&&role===SP)await setRole(PT)}
+  $('s-nstatus').textContent='Saved.';renderEverything()}
  catch(e){$('s-nstatus').textContent="Couldn't save."}});
 
-/* form */
+/* ---------- form ---------- */
 function seg(el,opts,key){el.innerHTML=opts.map(o=>`<button type="button" aria-pressed="${st[key]===o}">${esc(o)}</button>`).join('');
  el.querySelectorAll('button').forEach((b,i)=>b.addEventListener('click',()=>{st[key]=st[key]===opts[i]?'':opts[i];seg(el,opts,key)}))}
 function chips(){const el=$('f-chg');el.style.display='block';
@@ -129,14 +175,14 @@ function chips(){const el=$('f-chg');el.style.display='block';
 function renderForm(){
  const ready=loaded&&!!settings.names.patient;
  $('needrole').hidden=!ready||!!role;$('form').hidden=!ready||!role;if(!ready||!role)return;
- const me=role===PT,f=$('form');f.className='card '+cls(role);
- $('formwho').textContent=poss(nameOf(role))+' entry';
- $('formtitle').textContent=me?'How was your day?':`How did ${P()} seem today?`;
- $('applab').textContent=me?'Appetite':`${poss(P())} appetite, as far as you saw`;
- $('sleeplab').firstChild.textContent=me?'Sleep last night ':`${poss(P())} sleep, if you know `;
- $('chglab').textContent=me?'Anything you noticed in yourself today?':`Anything you noticed in ${P()} today?`;
- $('noteslab').innerHTML=me?'How was today, in your own words? <span class="hint">Good moments count too.</span>':'What stood out? <span class="hint">Things they said or did, anything different from usual.</span>';
- $('f-notes').placeholder=me?'Today I…':`Today ${P()}…`;
+ const mine_=role===PT,f=$('form');f.className='card';f.setAttribute('style',tint(myKey()));
+ $('formwho').textContent=poss(me()?.name||P())+' entry';
+ $('formtitle').textContent=mine_?'How was your day?':`How did ${P()} seem today?`;
+ $('applab').textContent=mine_?'Appetite':`${poss(P())} appetite, as far as you saw`;
+ $('sleeplab').firstChild.textContent=mine_?'Sleep last night ':`${poss(P())} sleep, if you know `;
+ $('chglab').textContent=mine_?'Anything you noticed in yourself today?':`Anything you noticed in ${P()} today?`;
+ $('noteslab').innerHTML=mine_?'How was today, in your own words? <span class="hint">Good moments count too.</span>':'What stood out? <span class="hint">Things they said or did, anything different from usual.</span>';
+ $('f-notes').placeholder=mine_?'Today I…':`Today ${P()}…`;
  const sl=SL()[role];
  $('sliders').innerHTML=sl.map(([k,l,a,b])=>`<div class="field"><label for="f-${k}">${esc(l)}</label><div class="slider"><input type="range" id="f-${k}" min="1" max="10" value="${st[k]}"><span class="val" id="v-${k}">${st[k]}</span></div><div class="ends"><span>${esc(a)}</span><span>${esc(b)}</span></div></div>`).join('');
  for(const [k] of sl){$('f-'+k).addEventListener('input',e=>{st[k]=+e.target.value;$('v-'+k).textContent=st[k]})}
@@ -144,7 +190,7 @@ function renderForm(){
  seg($('f-app'),APP,'appetite');renderMedsForm();chips();renderVis();
  $('save').disabled=!canWrite;if(!canWrite)$('savestatus').textContent='You can read this journal but not write to it. Ask for Contributor access.';
 }
-function renderVis(){const show=role===PT&&!!settings.names.supporter;$('visfield').hidden=!show;if(!show)return;
+function renderVis(){const show=role===PT&&supporters().length>0;$('visfield').hidden=!show;if(!show)return;
  const el=$('f-vis');el.innerHTML=VIS().map(([k,t,d,p])=>`<button type="button" data-k="${k}" aria-pressed="${st.vis===k}">${ico(p)}<div><b>${esc(t)}</b><span>${esc(d)}</span></div></button>`).join('');
  el.querySelectorAll('button').forEach(b=>b.addEventListener('click',()=>{st.vis=b.dataset.k;try{localStorage.setItem('ck-vis',st.vis)}catch(e){}renderVis()}))}
 function renderMedsForm(){const el=$('f-meds'),ms=settings.meds||[];
@@ -168,7 +214,7 @@ $('form').addEventListener('submit',async e=>{e.preventDefault();
  if(saving)return;saving=true;$('savestatus').textContent='Saving…';
  const body={date:st.date,uid,role,mood:st.mood,energy:st.energy,anxiety:st.anxiety,focus:st.focus,anger:st.anger,sound:st.sound,sleep:st.sleep===''?null:st.sleep,appetite:st.appetite,medsTaken:st.medsTaken,changes:st.changes,notes:st.notes.slice(0,5000),updatedAt:Date.now()};
  const sref=db.doc('entries/'+entryId(st.date,role)),pref=db.collection('data/users/'+uid).doc('e_'+st.date);
- const vis=role===PT&&settings.names.supporter?st.vis:'all';
+ const vis=role===PT&&supporters().length?st.vis:'all';
  try{
   if(vis==='all'){await sref.set(body);if(role===PT)await pref.delete()}
   else if(vis==='nonotes'){await pref.set({...body,vis});const{notes,...rest}=body;await sref.set({...rest,notes:'',notesHidden:true})}
@@ -177,7 +223,7 @@ $('form').addEventListener('submit',async e=>{e.preventDefault();
  catch(err){if(err&&err.code==='invalid_argument'){canWrite=false;renderForm()}else $('savestatus').textContent="Couldn't save. Please try again."}
  saving=false});
 
-/* medications */
+/* ---------- medications ---------- */
 function renderMedList(){const el=$('medlist');
  $('medstitle').textContent=poss(P())+' medications';
  if(!draft.length){el.innerHTML='<p class="hint">No medications added yet.</p>';return}
@@ -187,7 +233,7 @@ function renderMedList(){const el=$('medlist');
 $('s-add').addEventListener('click',()=>{draft.push({id:'m'+Date.now().toString(36),name:'',start:''});renderMedList();
  const ins=$('medlist').querySelectorAll('input[data-k=name]');ins[ins.length-1]?.focus()});
 function renderHeader(){
- $('apptitle').textContent=!settings.names.patient?'Daily check-in':settings.names.supporter?'Our daily check-in':'My daily check-in';
+ $('apptitle').textContent=!settings.names.patient?'Daily check-in':supporters().length?'Our daily check-in':'My daily check-in';
  const d=$('daycount'),ms=(settings.meds||[]).filter(m=>m.start);
  if(!settings.names.patient){d.innerHTML='';return}
  if(!ms.length){d.innerHTML='<span class="sub" style="margin:0">Add medications and start dates in Setup to count the days.</span>';return}
@@ -200,38 +246,44 @@ $('s-save').addEventListener('click',async()=>{if(!db)return;$('s-status').textC
  catch(e){$('s-status').textContent="Couldn't save."}});
 
 function renderShare(){
- const t=$('sharetext');
- if(backend==='claude')t.innerHTML=`Open this page's Share menu and invite ${esc(settings.names.supporter?(role===SP?P():S()):'your supporter')} as an <b>Editor</b>. Each of you writes from your own account. ${esc(P())} can keep any entry, or just their words, private; those parts are saved to their own account only. ${esc(poss(P()))} own "Copy summary for doctor" always includes everything.`;
- else if(backend==='supabase')t.innerHTML=`Your journal is stored online and only the people in it can open it. ${esc(settings.names.supporter?S()+' sees':'A supporter would see')} the entries ${esc(P())} shares. Entries marked "Only me", and words hidden with "Hide my words", are locked to ${esc(poss(P()))} account by the database's own rules, not just hidden on screen.`;
+ const t=$('sharetext'),sl=supporters().length?supLabel():'';
+ if(backend==='claude')t.innerHTML=`Open this page's Share menu and invite ${esc(settings.names.supporter?(role===SP?P():settings.names.supporter):'your supporter')} as an <b>Editor</b>. Each of you writes from your own account. ${esc(P())} can keep any entry, or just their words, private; those parts are saved to their own account only. ${esc(poss(P()))} own "Copy summary for doctor" always includes everything.`;
+ else if(backend==='supabase')t.innerHTML=`Your journal is stored online and only the people in it can open it. ${sl?esc(sl.charAt(0).toUpperCase()+sl.slice(1))+' see':'Supporters you invite will see'} the entries ${esc(P())} shares. Entries marked "Only me", and words hidden with "Hide my words", are locked to ${esc(poss(P()))} account by the database's own rules, not just hidden on screen. A supporter who is removed loses access straight away.`;
  else t.innerHTML='For now your journal is saved <b>only in this browser on this device</b>. Nothing is sent anywhere. Accounts, sharing with a supporter on their own phone, and server-enforced private entries are coming next. Until then, anyone using this device can open the journal, so "Only me" entries are hidden from the supporter\'s view but not locked.'}
 
-/* timeline */
-function byDate(){const m={};for(const e of entries){if(!e.date)continue;(m[e.date]??={patient:null,supporter:null});const r=normRole(e.role)||PT;
- if(!m[e.date][r]||(e.updatedAt||0)>(m[e.date][r].updatedAt||0))m[e.date][r]=e}return m}
+/* ---------- timeline ---------- */
+/* byDate(): { 'YYYY-MM-DD': { [personKey]: latest entry } } */
+function byDate(){const m={};for(const e of entries){if(!e.date)continue;const k=keyOf(e);(m[e.date]??={});
+ if(!m[e.date][k]||(e.updatedAt||0)>(m[e.date][k].updatedAt||0))m[e.date][k]=e}return m}
+const formerKeys=m=>{const known=new Set(people().map(p=>p.key)),out=new Set();for(const d in m)for(const k in m[d])if(!known.has(k))out.add(k);return[...out]};
 function medLine(e){const mt=e.medsTaken&&typeof e.medsTaken==='object'?e.medsTaken:{},ms=settings.meds||[];
  const parts=ms.map((m,i)=>MEDS.includes(mt[m.id])?`<span>${esc(medName(m,i))}: <b>${esc(mt[m.id])}</b></span>`:'').filter(Boolean);
  return parts.length?`<div class="hint medchips">${parts.join('')}</div>`:''}
-function sideHtml(e,r){const lbl=esc(nameOf(r)),c=cls(r);
- if(!e)return `<div class="side ${c} empty"><span class="who">${lbl}</span><div class="hint">No entry</div></div>`;
- if(e.private)return `<div class="side ${c}"><span class="who">${lbl}</span><div class="lock" style="display:flex;font-size:15px;color:var(--ink)">${ico(LOCK)}Private note</div><div class="hint">${esc(P())} checked in and kept this day private.</div></div>`;
- return `<div class="side ${c}"><span class="who">${lbl}</span>
+function sideHtml(e,key){const lbl=esc(nameOfKey(key)),sty=tint(key);
+ if(!e)return `<div class="side empty" style="${sty}"><span class="who">${lbl}</span><div class="hint">No entry</div></div>`;
+ if(e.private)return `<div class="side" style="${sty}"><span class="who">${lbl}</span><div class="lock" style="display:flex;font-size:15px;color:var(--ink)">${ico(LOCK)}Private note</div><div class="hint">${esc(P())} checked in and kept this day private.</div></div>`;
+ return `<div class="side" style="${sty}"><span class="who">${lbl}</span>
  <div class="nums"><span>Mood <b>${esc(e.mood)}</b></span><span>Energy <b>${esc(e.energy)}</b></span><span>Anxiety <b>${esc(e.anxiety)}</b></span>${e.focus!=null?`<span>Focus <b>${esc(e.focus)}</b></span>`:''}${e.anger!=null?`<span>Anger <b>${esc(e.anger)}</b></span>`:''}${e.sound!=null?`<span>Sounds <b>${esc(e.sound)}</b></span>`:''}${e.sleep!=null&&e.sleep!==''?`<span>Sleep <b>${esc(e.sleep)}h</b></span>`:''}</div>
  ${e.appetite?`<div class="hint">Appetite: ${esc(e.appetite)}</div>`:''}
  ${medLine(e)}
  ${Array.isArray(e.changes)&&e.changes.length?`<div class="tags">${e.changes.map(c=>`<span>${esc(c)}</span>`).join('')}</div>`:''}
  ${e.notes?`<div class="note">${esc(e.notes)}</div>`:''}
  ${e.notesHidden&&!e.notes?`<div class="lock">${ico(LOCK)}${esc(P())} kept their words private</div>`:''}
- ${e.vis==='private'?`<div class="lock">${ico(LOCK)}Only you can see this</div>`:e.vis==='nonotes'?`<div class="lock">${ico(LOCK)}Your words are hidden from ${esc(S())}</div>`:''}</div>`}
-function renderDays(){const m=byDate(),ds=Object.keys(m).sort().reverse(),two=hasSup();
- $('legend').innerHTML=`<span class="who pt">${esc(P())}</span>${two?`<span class="who sp">${esc(S())}</span>`:''}<span class="hint">Dashed line = med start</span>`;
+ ${e.vis==='private'?`<div class="lock">${ico(LOCK)}Only you can see this</div>`:e.vis==='nonotes'?`<div class="lock">${ico(LOCK)}Your words are hidden from ${esc(supLabel())}</div>`:''}</div>`}
+function renderDays(){const m=byDate(),ds=Object.keys(m).sort().reverse(),sups=supporters(),pk=patientKey(),former=formerKeys(m);
+ $('legend').innerHTML=[pk,...sups.map(s=>s.key)].map(k=>`<span class="who" style="${tint(k)}">${esc(nameOfKey(k))}</span>`).join('')+(former.length?`<span class="who" style="${tint('')}">Former supporter</span>`:'')+'<span class="hint">Dashed line = med start</span>';
  if(!ds.length){$('days').innerHTML='<p class="sub">No entries yet. The first one starts the story.</p>';return}
- $('days').innerHTML=ds.slice(0,60).map(d=>{const{patient:p,supporter:s}=m[d];
+ $('days').innerHTML=ds.slice(0,60).map(d=>{const day=m[d],p=day[pk];
   const fs=firstStart(),n=fs?dayDiff(fs,d):null;
   const tag=n==null?'':n>=0?'Day '+(n+1):'Baseline';
-  const gap=p&&s&&!p.private&&Math.abs((+p.mood)-(+s.mood))>=3;
+  /* one supporter: always show their card (an empty one nudges them); several: only those who wrote */
+  const supKeys=sups.length===1?[sups[0].key]:sups.map(s=>s.key).filter(k=>day[k]);
+  const keys=[...supKeys,...former.filter(k=>day[k])];
+  const cards=[sideHtml(p,pk),...keys.map(k=>sideHtml(day[k],k))];
+  const apart=p&&!p.private?keys.filter(k=>day[k]&&!day[k].private&&Math.abs((+p.mood)-(+day[k].mood))>=3).map(nameOfKey):[];
   return `<div class="day"><div class="dayhead"><span>${esc(fmt(d))}</span><span class="hint">${tag}</span></div>
-  <div class="pair${two?'':' one'}">${sideHtml(p,PT)}${two?sideHtml(s,SP):''}</div>
-  ${gap?'<div class="diff">You two saw this day quite differently. Worth a gentle chat about it.</div>':''}</div>`}).join('')}
+  <div class="pair${cards.length>1?'':' one'}">${cards.join('')}</div>
+  ${apart.length?`<div class="diff">${esc(P())} and ${esc(joinNames(apart)==='your supporters'?'their supporters':joinNames(apart))} saw this day quite differently. Worth a gentle chat about it.</div>`:''}</div>`}).join('')}
 const svg=$('chart');
 function draw(){const W=svg.clientWidth,H=svg.clientHeight;if(!W||!H)return;
  const m=byDate(),N=30,days=[];for(let i=N-1;i>=0;i--){const d=new Date();d.setDate(d.getDate()-i);days.push(ymd(d))}
@@ -239,18 +291,19 @@ function draw(){const W=svg.clientWidth,H=svg.clientHeight;if(!W||!H)return;
  let g='';for(const v of [1,4,7,10])g+=`<line x1="${L}" x2="${W-R}" y1="${y(v)}" y2="${y(v)}" stroke="var(--line)"/><text x="${L-8}" y="${y(v)+4}" text-anchor="end" font-size="12" fill="var(--soft)">${v}</text>`;
  const step=W<520?10:5;days.forEach((d,i)=>{if(i%step===0||i===N-1)g+=`<text x="${x(i)}" y="${H-8}" text-anchor="${i===N-1?'end':i===0?'start':'middle'}" font-size="12" fill="var(--soft)">${esc(parse(d).toLocaleDateString(undefined,{month:'short',day:'numeric'}))}</text>`});
  for(const md of settings.meds||[]){const i=days.indexOf(md.start);if(i>=0)g+=`<line x1="${x(i)}" x2="${x(i)}" y1="${T}" y2="${H-B}" stroke="var(--ink)" stroke-dasharray="4 4" opacity=".6"><title>${esc(md.name||'Medication')} started</title></line>`}
- for(const r of [PT,SP]){const pts=[];days.forEach((d,i)=>{const e=m[d]&&m[d][r];const v=e&&!e.private?+e.mood:NaN;if(v>=1&&v<=10)pts.push([x(i),y(v)])});
-  const col=r===PT?'var(--pt)':'var(--sp)';
-  if(pts.length>1)g+=`<polyline points="${pts.map(p=>p.join(',')).join(' ')}" fill="none" stroke="${col}" stroke-width="2.5" stroke-linejoin="round"/>`;
-  for(const[a,b]of pts)g+=`<circle cx="${a}" cy="${b}" r="4" fill="${col}"/>`}
+ const keys=[...supporters().map(s=>s.key),...formerKeys(m),patientKey()];   // patient drawn last, on top
+ for(const k of keys){const pts=[];days.forEach((d,i)=>{const e=m[d]&&m[d][k];const v=e&&!e.private?+e.mood:NaN;if(v>=1&&v<=10)pts.push([x(i),y(v)])});
+  const col=colorOf(k)[0],w=k===patientKey()?2.5:2;
+  if(pts.length>1)g+=`<polyline points="${pts.map(p=>p.join(',')).join(' ')}" fill="none" stroke="${col}" stroke-width="${w}" stroke-linejoin="round"/>`;
+  for(const[a,b]of pts)g+=`<circle cx="${a}" cy="${b}" r="${k===patientKey()?4:3.5}" fill="${col}"/>`}
  svg.innerHTML=g}
 new ResizeObserver(draw).observe(svg);
 
 function summary(){const m=byDate(),all=Object.keys(m).sort(),ds=all.slice(-60);
  if(!ds.length)return 'No check-ins logged yet.';
- const ms=settings.meds||[],fs=firstStart();
+ const ms=settings.meds||[],fs=firstStart(),pk=patientKey();
  const num=v=>{const n=+v;return v!==''&&v!=null&&isFinite(n)?n:null};
- const pick=(r,f)=>ds.filter(f).map(d=>m[d][r]).filter(e=>e&&!e.private);
+ const pick=(k,f)=>ds.filter(f).map(d=>m[d][k]).filter(e=>e&&!e.private);
  const avg=(es,k)=>{const v=es.map(e=>num(e[k])).filter(n=>n!=null);return v.length?(v.reduce((a,b)=>a+b,0)/v.length).toFixed(1):null};
  const base=d=>fs&&d<fs,on=d=>!fs||d>=fs;
  const last7=ds.filter(on).slice(-7),first7=ds.filter(on).slice(0,7);
@@ -258,32 +311,30 @@ function summary(){const m=byDate(),all=Object.keys(m).sort(),ds=all.slice(-60);
  L.push('Daily check-in summary for '+P());
  L.push(fmt(ds[0])+' to '+fmt(ds[ds.length-1])+', '+ds.length+' days logged');
  if(ms.length){L.push('','Medications:');ms.forEach((md,i)=>L.push('- '+medName(md,i)+(md.start?', started '+fmt(md.start):'')))}
- const row=(label,r,k,unit)=>{const b=avg(pick(r,base),k),o=avg(pick(r,on),k),f=avg(pick(r,d=>first7.includes(d)),k),l=avg(pick(r,d=>last7.includes(d)),k);
+ const row=(label,key,k,unit)=>{const b=avg(pick(key,base),k),o=avg(pick(key,on),k),f=avg(pick(key,d=>first7.includes(d)),k),l=avg(pick(key,d=>last7.includes(d)),k);
   const parts=[];if(fs&&b)parts.push('before meds '+b+unit);if(o)parts.push((fs?'on meds ':'average ')+o+unit);
   if(fs&&last7.length>=7&&f&&l&&first7.join()!==last7.join())parts.push('first week '+f+' → latest week '+l);
   if(parts.length)L.push('- '+label+': '+parts.join(', '))};
  L.push('',poss(P())+' own ratings (1 to 10):');
- row('Mood (10 = really good)',PT,'mood','');row('Energy',PT,'energy','');row('Worry/anxiety (10 = constant)',PT,'anxiety','');row('Focus (10 = locked in)',PT,'focus','');row('Anger/frustration (10 = lost temper)',PT,'anger','');row("Sound sensitivity (10 = couldn't cope)",PT,'sound','');row('Sleep',PT,'sleep',' h');
- const app={};for(const e of pick(PT,()=>true))if(e.appetite)app[e.appetite]=(app[e.appetite]||0)+1;
+ row('Mood (10 = really good)',pk,'mood','');row('Energy',pk,'energy','');row('Worry/anxiety (10 = constant)',pk,'anxiety','');row('Focus (10 = locked in)',pk,'focus','');row('Anger/frustration (10 = lost temper)',pk,'anger','');row("Sound sensitivity (10 = couldn't cope)",pk,'sound','');row('Sleep',pk,'sleep',' h');
+ const app={};for(const e of pick(pk,()=>true))if(e.appetite)app[e.appetite]=(app[e.appetite]||0)+1;
  if(Object.keys(app).length)L.push('- Appetite: '+Object.entries(app).sort((a,b)=>b[1]-a[1]).map(([k,n])=>k.toLowerCase()+' '+n+' days').join(', '));
- if(pick(SP,()=>true).length){L.push('',poss(S())+' observations (how '+P()+' seemed to them):');row('Mood',SP,'mood','');row('Anxiety',SP,'anxiety','');row('Focus',SP,'focus','');row('Anger',SP,'anger','');row('Sound reactions',SP,'sound','')}
- const cnt={},firstSeen={};for(const d of ds)for(const r of [PT,SP])for(const c of (m[d][r]?.changes||[])){if(!cnt[c])cnt[c]=new Set();cnt[c].add(d);if(!firstSeen[c])firstSeen[c]=d}
+ const supKeys=[...supporters().map(s=>s.key),...formerKeys(m)];
+ for(const k of supKeys)if(pick(k,()=>true).length){L.push('',poss(nameOfKey(k))+' observations (how '+P()+' seemed to them):');row('Mood',k,'mood','');row('Anxiety',k,'anxiety','');row('Focus',k,'focus','');row('Anger',k,'anger','');row('Sound reactions',k,'sound','')}
+ const allKeys=[pk,...supKeys];
+ const cnt={},firstSeen={};for(const d of ds)for(const k of allKeys)for(const c of (m[d][k]?.changes||[])){if(!cnt[c])cnt[c]=new Set();cnt[c].add(d);if(!firstSeen[c])firstSeen[c]=d}
  const line=([c,set])=>{const f=firstSeen[c],n=fs?dayDiff(fs,f):null;return '- '+c+': '+set.size+' day'+(set.size>1?'s':'')+(n!=null?(n>=0?', first on day '+(n+1)+' of meds':', also before meds'):'')};
  const sorted=f=>Object.entries(cnt).filter(([c])=>f(c)).sort((a,b)=>b[1].size-a[1].size);
  const sym=sorted(c=>!SIDE.has(c)&&!URG.has(c)),side=sorted(c=>SIDE.has(c)),urg=sorted(c=>URG.has(c)&&c!==DARK);
  L.push('','Symptoms noticed:'+(sym.length?'':' none logged'));sym.forEach(x=>L.push(line(x)));
  L.push('','Possible medication side effects:'+(side.length?'':' none logged'));side.forEach(x=>L.push(line(x)));
  if(urg.length){L.push('','Flagged as needing attention:');urg.forEach(x=>L.push(line(x)))}
- const miss=ms.map((md,i)=>[medName(md,i),ds.filter(d=>[PT,SP].some(r=>m[d][r]?.medsTaken?.[md.id]==='Missed')).length]).filter(x=>x[1]);
+ const miss=ms.map((md,i)=>[medName(md,i),ds.filter(d=>allKeys.some(k=>m[d][k]?.medsTaken?.[md.id]==='Missed')).length]).filter(x=>x[1]);
  if(miss.length){L.push('','Missed doses:');miss.forEach(([nm,n])=>L.push('- '+nm+': '+n+' day'+(n>1?'s':'')))}
  if(cnt[DARK]){L.push('','IMPORTANT: worsening dark thoughts were reported on '+cnt[DARK].size+' day'+(cnt[DARK].size>1?'s':'')+': '+[...cnt[DARK]].sort().map(fmt).join(', '))}
- const priv=ds.filter(d=>m[d].patient?.private).length;if(priv)L.push('','('+priv+' private day'+(priv>1?'s are':' is')+' not included. '+poss(P())+' own copy has them.)');
+ const priv=ds.filter(d=>m[d][pk]?.private).length;if(priv)L.push('','('+priv+' private day'+(priv>1?'s are':' is')+' not included. '+poss(P())+' own copy has them.)');
  return L.join('\n')}
 $('copysum').addEventListener('click',async()=>{try{await navigator.clipboard.writeText(summary());$('copystatus').textContent='Copied. Paste it into a note before the next appointment.'}catch(e){$('copystatus').textContent='Copy was blocked here. Try opening the page on its own.'}});
-
-function renderAll(){renderHeader();renderDays();draw()}
-function renderEverything(){renderWelcome();renderRoles();renderNames();renderMessage();renderShare();renderMedList();renderAll();renderForm();if(typeof renderAccount==='function')renderAccount()}
-renderEverything();
 
 /* ---------- accounts (Supabase) ---------- */
 let conn={};
@@ -292,6 +343,8 @@ const authMsg=e=>{const m=String(e?.message||e||'');
  if(/expired|invalid/i.test(m)&&/token|otp|code/i.test(m))return "That code didn't work or has expired. Request a new one.";
  if(/invite not valid/i.test(m))return "That invite code isn't valid. It may be used already or expired (codes last 7 days).";
  if(/already in this journal/i.test(m))return "You're already in this journal.";
+ if(/supporter limit/i.test(m))return `This journal already has ${MAX_SUPPORTERS} supporters, the most it can have.`;
+ if(/name required/i.test(m))return 'Please add your name.';
  if(/fetch|network/i.test(m))return "Can't reach the server. Check your connection.";
  return 'Something went wrong: '+m};
 try{const q=new URLSearchParams(location.search).get('invite');
@@ -300,13 +353,13 @@ const pendingInvite=()=>{try{return localStorage.getItem('ck-invite')||''}catch(
 
 function showGate(id){ // a full-screen step before the journal: sign in, join, or offline
  for(const g of ['auth','join'])$(g).hidden=g!==id;
- document.querySelector('.tabs').hidden=true;$('welcome').hidden=true;$('needrole').hidden=true;$('form').hidden=true;$('letter').hidden=true}
+ document.querySelector('.tabs').hidden=true;$('welcome').hidden=true;$('needrole').hidden=true;$('form').hidden=true;$('letters').innerHTML=''}
 
 let authEmail='';
 $('a-send').addEventListener('submit',async e=>{e.preventDefault();
  const email=$('a-email').value.trim();if(!email)return;
  $('a-status').textContent='Sending…';
- try{await conn.auth.sendCode(email);authEmail=email;$('a-sent').textContent=email;$('a-send').hidden=true;$('a-verify').hidden=false;$('a-status').textContent='';$('a-code').focus()}
+ try{await conn.auth.sendCode(email);authEmail=email;$('a-sent').textContent=email;$('a-send').hidden=true;$('a-verify').hidden=false;$('a-status').textContent=''}
  catch(err){$('a-status').textContent=authMsg(err)}});
 $('a-verify').addEventListener('submit',async e=>{e.preventDefault();
  $('a-status').textContent='Checking…';
@@ -323,8 +376,8 @@ function renderJoin(){
  $('j-pname').required=jMode==='start';$('j-code').required=jMode==='join';$('j-myname').required=jMode==='join'}
 $('join').addEventListener('submit',async e=>{e.preventDefault();$('j-status').textContent='Setting up…';
  try{
-  if(jMode==='start'){const p=clean($('j-pname').value);if(!p)throw 'Add your name first.';await conn.journal.create(p,clean($('j-sname').value))}
-  else{await conn.journal.join($('j-code').value.trim(),clean($('j-myname').value));try{localStorage.removeItem('ck-invite')}catch(e){}}
+  if(jMode==='start'){const p=clean($('j-pname').value);if(!p)throw 'Add your name first.';await conn.journal.create(p)}
+  else{const n=clean($('j-myname').value);if(!n)throw 'Add your name first.';await conn.journal.join($('j-code').value.trim(),n);try{localStorage.removeItem('ck-invite')}catch(e){}}
   location.reload()}
  catch(err){$('j-status').textContent=typeof err==='string'?err:authMsg(err)}});
 for(const id of ['j-signout','acc-signout'])$(id).addEventListener('click',async()=>{await conn.auth.signOut();try{localStorage.removeItem('ck-role')}catch(e){}location.reload()});
@@ -336,13 +389,35 @@ $('inv-make').addEventListener('click',async()=>{$('inv-status').textContent='Cr
  catch(err){$('inv-status').textContent=authMsg(err)}});
 $('inv-copy').addEventListener('click',async()=>{const t=`Join my daily check-in as my supporter: ${$('inv-link').value}\nOr enter this code after signing in: ${$('inv-code').textContent}`;
  try{await navigator.clipboard.writeText(t);$('inv-status').textContent='Copied. Send it in a message.'}catch(e){$('inv-link').select();$('inv-status').textContent='Copy the link above.'}});
-function renderAccount(){const on=backend==='supabase';
- $('acccard').hidden=!on;$('rolecard').hidden=on;$('invcard').hidden=!on||role!==PT;
- if(!on)return;$('acc-email').textContent=conn.email||'';
- $('invtitle').textContent=settings.names.supporter?'Invite '+S():'Invite a supporter';
- $('invhint').textContent=`They sign in on their own phone and can then see your shared entries. "Only me" entries stay locked to your account. The code works once and lasts 7 days.`}
 
-/* connect */
+function renderSupporters(){
+ const on=multi()&&loaded;$('supcard').hidden=!on;if(!on)return;
+ const sups=supporters(),isPt=role===PT,full=sups.length>=MAX_SUPPORTERS;
+ $('suptitle').textContent=isPt?'Your supporters':`Supporting ${P()}`;
+ $('suplist').innerHTML=sups.length?sups.map(s=>{
+  const mine_=s.key===uid;
+  const btn=isPt?`<button type="button" class="btn ghost sm" data-rm="${esc(s.key)}">Remove</button>`:mine_?`<button type="button" class="btn ghost sm" data-rm="${esc(s.key)}">Leave journal</button>`:'';
+  return `<div class="suprow"><span class="who" style="${tint(s.key)}">${esc(s.name)}${mine_?' <span class="hint">(you)</span>':''}</span>${btn}</div>`}).join('')
+  :`<p class="hint" style="margin:0">No supporters yet. ${isPt?'Invite someone you trust: a partner, friend or family member.':''}</p>`;
+ $('suplist').querySelectorAll('[data-rm]').forEach(b=>b.addEventListener('click',()=>{
+  const k=b.dataset.rm,leaving=k===uid;
+  confirmTap(b,leaving?'Tap again to leave':'Tap again to remove',async()=>{
+   b.disabled=true;$('inv-status').textContent=leaving?'Leaving…':'Removing…';
+   try{await db.doc('members/'+k).delete();$('inv-status').textContent=leaving?'':'Removed. They no longer have access.';if(leaving)location.reload()}
+   catch(e){b.disabled=false;$('inv-status').textContent="Couldn't do that. Please try again."}})}));
+ $('invbox').hidden=!isPt;
+ $('inv-make').disabled=full;
+ $('invhint').textContent=full?`You have ${MAX_SUPPORTERS} supporters, the most a journal can have. Remove someone to invite another.`
+  :`Each invite code works once and lasts 7 days. Supporters sign in on their own phone and see the entries you share. "Only me" entries stay locked to your account.`}
+function renderAccount(){const on=multi();
+ $('acccard').hidden=!on;$('rolecard').hidden=on;
+ if(on)$('acc-email').textContent=conn.email||''}
+
+function renderAll(){renderHeader();renderDays();draw()}
+function renderEverything(){renderWelcome();renderRoles();renderNames();renderMessage();renderShare();renderMedList();renderAll();renderForm();renderAccount();renderSupporters()}
+renderEverything();
+
+/* ---------- connect ---------- */
 (async()=>{
  const timer=setTimeout(()=>{if(!db)$('savestatus').textContent='Still connecting to your journal…'},10000);
  conn=await Store.connect();({db,user,backend}=conn);
@@ -356,13 +431,17 @@ function renderAccount(){const on=backend==='supabase';
  try{const c=user?await user.can('data.write'):null;if(c===false)canWrite=false}catch(e){}
  if(backend==='local'){try{role=normRole(localStorage.getItem('ck-role'))}catch(e){}}
  else if(uid&&backend!=='supabase'){try{const s=await db.doc('members/'+uid).get();if(s.exists)role=normRole(s.data().role)}catch(e){}}
- let gotSettings=false,gotShared=false,gotMine=!uid,first=true;
+ let gotSettings=false,gotShared=false,gotMine=!uid,gotMembers=!multi(),first=true;
  const ready=()=>{
   merge();
-  if(gotSettings&&gotShared&&gotMine){clearTimeout(timer);if(first){first=false;loaded=true;if(role===SP&&!settings.names.supporter)role=PT;loadEntryFor(st.date)}renderEverything()}};
+  if(gotSettings&&gotShared&&gotMine&&gotMembers){clearTimeout(timer);if(first){first=false;loaded=true;if(!multi()&&role===SP&&!settings.names.supporter)role=PT;loadEntryFor(st.date)}renderEverything()}};
  db.doc('settings/main').onSnapshot(s=>{settings=settingsOf(s.exists?s.data()||{}:{});gotSettings=true;
   if($('s-status').textContent!=='Unsaved changes')draft=settings.meds.map(m=>({...m}));
   ready()},()=>{gotSettings=true;ready()});
+ if(multi())db.collection('members').onSnapshot(snap=>{gotMembers=true;
+  members=snap.docs.map(d=>d.data());
+  if(loaded&&!members.some(m=>m.uid===uid)){location.reload();return}   // you were removed
+  ready()},()=>{gotMembers=true;ready()});
  const ok=e=>e&&isDate(e.date);
  db.collection('entries').onSnapshot(snap=>{gotShared=true;
   shared=snap.docs.map(d=>d.data()).filter(ok);ready()},()=>{gotShared=true;$('days').innerHTML='<p class="sub">Couldn\'t load entries right now.</p>';ready()});

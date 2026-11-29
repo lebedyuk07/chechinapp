@@ -347,9 +347,15 @@ const authMsg=e=>{const m=String(e?.message||e||'');
  if(/name required/i.test(m))return 'Please add your name.';
  if(/fetch|network/i.test(m))return "Can't reach the server. Check your connection.";
  return 'Something went wrong: '+m};
-try{const q=new URLSearchParams(location.search).get('invite');
- if(q){localStorage.setItem('ck-invite',q.toUpperCase().replace(/[^0-9A-F]/g,'').slice(0,20));history.replaceState(null,'',location.pathname)}}catch(e){}
-const pendingInvite=()=>{try{return localStorage.getItem('ck-invite')||''}catch(e){return ''}};
+/* invite links: ?invite=CODE&name=<supporter's name>&from=<who invited them>; kept through the sign-in step */
+try{const u=new URLSearchParams(location.search),q=u.get('invite');
+ if(q){localStorage.setItem('ck-invite',q.toUpperCase().replace(/[^0-9A-F]/g,'').slice(0,20));
+  localStorage.setItem('ck-invite-name',clean(u.get('name')));localStorage.setItem('ck-invite-from',clean(u.get('from')));
+  history.replaceState(null,'',location.pathname)}}catch(e){}
+const ls=k=>{try{return localStorage.getItem(k)||''}catch(e){return ''}};
+const pendingInvite=()=>ls('ck-invite');
+const clearInvite=()=>{try{for(const k of ['ck-invite','ck-invite-name','ck-invite-from'])localStorage.removeItem(k)}catch(e){}};
+const inviteText=(from,link,code)=>`Join ${poss(from)} daily check-in as a supporter. ${from} wants your help and your opinion on how they're doing.\n\n${link}\n\nSign in with your email, then choose "I have an invite code". If it asks for a code: ${code}`;
 
 function showGate(id){ // a full-screen step before the journal: sign in, join, or offline
  for(const g of ['auth','join'])$(g).hidden=g!==id;
@@ -370,6 +376,8 @@ $('a-back').addEventListener('click',()=>{$('a-send').hidden=false;$('a-verify')
 let jMode='start';
 function renderJoin(){
  $('j-email').textContent=conn.email||'';
+ const from=ls('ck-invite-from');$('j-invited').hidden=!from||jMode!=='join';
+ $('j-invited').textContent=from?`${from} invited you to be a supporter. ${from} wants your help and your opinion on how they're doing.`:'';
  const el=$('j-mode');el.innerHTML=[['start',"I'm starting my own check-in"],['join','I have an invite code']].map(([k,t])=>`<button type="button" data-k="${k}" aria-pressed="${jMode===k}">${t}</button>`).join('');
  el.querySelectorAll('button').forEach(b=>b.addEventListener('click',()=>{jMode=b.dataset.k;renderJoin()}));
  $('j-start').hidden=jMode!=='start';$('j-join').hidden=jMode!=='join';
@@ -377,17 +385,18 @@ function renderJoin(){
 $('join').addEventListener('submit',async e=>{e.preventDefault();$('j-status').textContent='Setting up…';
  try{
   if(jMode==='start'){const p=clean($('j-pname').value);if(!p)throw 'Add your name first.';await conn.journal.create(p)}
-  else{const n=clean($('j-myname').value);if(!n)throw 'Add your name first.';await conn.journal.join($('j-code').value.trim(),n);try{localStorage.removeItem('ck-invite')}catch(e){}}
+  else{const n=clean($('j-myname').value);if(!n)throw 'Add your name first.';await conn.journal.join($('j-code').value.trim(),n);clearInvite()}
   location.reload()}
  catch(err){$('j-status').textContent=typeof err==='string'?err:authMsg(err)}});
 for(const id of ['j-signout','acc-signout'])$(id).addEventListener('click',async()=>{await conn.auth.signOut();try{localStorage.removeItem('ck-role')}catch(e){}location.reload()});
 
 $('inv-make').addEventListener('click',async()=>{$('inv-status').textContent='Creating…';
  try{const {code}=await conn.journal.invite(conn.journalId);
-  const link=location.origin+location.pathname+'?invite='+code;
-  $('inv-code').textContent=code;$('inv-link').value=link;$('inv-out').hidden=false;$('inv-status').textContent=''}
+  const q=new URLSearchParams({invite:code}),nm=clean($('inv-name').value);if(nm)q.set('name',nm);q.set('from',P());
+  const link=location.origin+location.pathname+'?'+q.toString();
+  $('inv-code').textContent=code;$('inv-link').value=link;$('inv-out').hidden=false;$('inv-status').textContent='';$('inv-name').value=''}
  catch(err){$('inv-status').textContent=authMsg(err)}});
-$('inv-copy').addEventListener('click',async()=>{const t=`Join my daily check-in as my supporter: ${$('inv-link').value}\nOr enter this code after signing in: ${$('inv-code').textContent}`;
+$('inv-copy').addEventListener('click',async()=>{const t=inviteText(P(),$('inv-link').value,$('inv-code').textContent);
  try{await navigator.clipboard.writeText(t);$('inv-status').textContent='Copied. Send it in a message.'}catch(e){$('inv-link').select();$('inv-status').textContent='Copy the link above.'}});
 
 function renderSupporters(){
@@ -422,8 +431,10 @@ renderEverything();
  const timer=setTimeout(()=>{if(!db)$('savestatus').textContent='Still connecting to your journal…'},10000);
  conn=await Store.connect();({db,user,backend}=conn);
  if(backend==='supabase'&&!db){clearTimeout(timer);
-  if(conn.need==='signin'){showGate('auth');conn.auth.onSignIn(()=>location.reload());return}
-  if(conn.need==='journal'){if(pendingInvite()){jMode='join';$('j-code').value=pendingInvite()}renderJoin();showGate('join');return}
+  if(conn.need==='signin'){showGate('auth');conn.auth.onSignIn(()=>location.reload());
+   if(pendingInvite()&&ls('ck-invite-from')){$('a-invited').hidden=false;$('a-invited').textContent=`${ls('ck-invite-from')} invited you to be a supporter. ${ls('ck-invite-from')} wants your help and your opinion. Sign in with your email to join.`}
+   return}
+  if(conn.need==='journal'){if(pendingInvite()){jMode='join';$('j-code').value=pendingInvite();$('j-myname').value=ls('ck-invite-name')}renderJoin();showGate('join');return}
   showGate('auth');$('a-send').hidden=true;$('a-status').textContent="Can't reach the server right now. Check your connection and reload.";return}
  if(backend==='supabase')role=normRole(conn.role);
  if(!db){clearTimeout(timer);$('needrole').hidden=false;$('needrole').innerHTML='<h2>Storage is turned off</h2><p class="sub">This browser is blocking storage, so the journal can\'t save. Try a normal (not private) window.</p>';$('form').hidden=true;return}

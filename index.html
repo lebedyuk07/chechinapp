@@ -34,6 +34,7 @@
 
     <div id="auth" class="card welcome pt" hidden>
       <h2>Sign in</h2>
+      <p class="notice" id="a-invited" hidden></p>
       <p class="sub">We'll email you a sign-in link. No password needed. The same email works on any device.</p>
       <form id="a-send">
         <div class="field"><label for="a-email">Email</label><input type="email" id="a-email" autocomplete="email" required style="width:100%" placeholder="you@example.com"></div>
@@ -50,6 +51,7 @@
     <form id="join" class="card welcome pt" hidden>
       <h2>Set up your journal</h2>
       <p class="sub">Signed in as <span id="j-email"></span>.</p>
+      <p class="notice" id="j-invited" hidden></p>
       <div class="field"><div class="seg" id="j-mode"></div></div>
       <div id="j-start" class="names">
         <label>Your name<input type="text" id="j-pname" maxlength="40" autocomplete="off" placeholder="A name or nickname"></label>
@@ -132,6 +134,7 @@
       <div id="suplist"></div>
       <div id="invbox" style="margin-top:16px">
         <p class="sub" id="invhint" style="margin:0 0 12px"></p>
+        <div class="field" style="margin:0 0 12px"><label for="inv-name">Their name <span class="hint">(optional, they can change it)</span></label><input type="text" id="inv-name" maxlength="40" autocomplete="off" placeholder="e.g. Mataya" style="width:100%"></div>
         <div class="row"><button class="btn" type="button" id="inv-make">Create invite code</button></div>
         <div id="inv-out" hidden style="margin-top:14px">
           <div class="daycount" style="margin:0"><b id="inv-code" style="letter-spacing:.12em"></b></div>
